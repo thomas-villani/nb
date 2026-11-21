@@ -1,0 +1,316 @@
+# nb simplification design
+
+Status: draft, 2026-11-20
+
+## Why
+
+`nb` grew to ~51k lines of Python across 27 CLI modules, most of which go unused. Day-to-day use
+has narrowed to two things:
+
+1. **Project notebooks** — a handful of notebooks mixing hand-written notes, `nb record`
+   transcripts, and agent-derived material.
+2. **Daily notes** that track whatever projects are active.
+
+Todos fell out of use because collection was global: every notebook's todos landed in one list, and
+the only control was opting *out* (`todo_exclude`). This redesign makes everything **scoped to the
+project you are in by default**, with global views as an explicit opt-in.
+
+Goals:
+
+- One notebook model: every notebook is a project notebook with its own dailies.
+- Any file (markdown or not) can be added to a notebook, by reference or by copy.
+- Context comes from the working directory; `-n` overrides it everywhere.
+- Lexical search only. The MCP-connected agent is the semantic layer.
+- A first-class MCP server; Anthropic is the only in-app LLM provider (meeting summaries).
+- Capture from an Android phone without a home server.
+- `nb todo` in under ~250 ms (currently ~880 ms for `nb todo --help`).
+
+Non-goal for now: a rewrite in a compiled language. Revisit after the cuts, with measurements.
+
+## Starting fresh
+
+There is no automatic migration. The new layout, config format and DB schema start clean; still-active
+notebooks are moved over by hand (`nb init` in the directory, `nb add` for external files). This lets
+us delete compatibility code outright: the DB migration chain, weekly mode, nested daily paths, and
+legacy config parsing.
+
+The DB keeps a single `SCHEMA_VERSION`. On mismatch it is dropped and rebuilt — it is a cache, so
+there is no migration chain to maintain.
+
+## Data model
+
+### `notes_root` is home base, not the parent of all notebooks
+
+Notebooks can live anywhere on disk. `notes_root` holds:
+
+```
+notes_root/
+  .nb/
+    config.yaml     # global settings + notebook registry (name -> path)
+    index.db        # search/todo cache, rebuildable with `nb index --force`
+    .env            # API keys
+  todo.md           # the general todo list (see Todos)
+  <default notebook>/  # optional; where context-free commands land
+```
+
+### A notebook is a directory with `.nb.toml`
+
+`nb init [name]` writes `.nb.toml` in the current directory and registers it in
+`notes_root/.nb/config.yaml`. Re-running it in an existing notebook reports the notebook and does
+nothing. Nested notebooks are not allowed (`nb init` refuses inside an existing notebook).
+
+`.nb.toml` is the **source of truth for membership**. Today linked files live only in the
+`linked_notes` DB table, so wiping the index loses them; that breaks the "DB is a cache" rule. The
+manifest fixes it.
+
+```toml
+name = "python-projects"
+
+# Extra ignore globs on top of the defaults (.git, node_modules, .venv, build dirs, .gitignore'd paths)
+ignore = ["scratch/**"]
+
+# Files and directories added by reference with `nb add`
+[[members]]
+path = "~/repos/vizier/TODO.md"   # stored with ~ so the manifest stays portable-ish
+section = "vizier"
+sync = true                       # write todo completions back to the source
+
+[[members]]
+path = "~/repos/vizier/docs"
+section = "vizier"
+recursive = true
+```
+
+Membership rules:
+
+- **Native members**: every `*.md` under the notebook directory, minus ignores. No registration
+  needed. Respecting `.gitignore` matters because `nb init` inside a code repo is a normal use.
+- **Reference members**: entries in `[[members]]`. The default for `nb add`.
+- **Copied members**: `nb add --copy` places the file in the notebook directory (in the section
+  folder if `-s` is given). It is then a native member; no manifest entry.
+
+Non-markdown files (PDF, DOCX, …) are converted with all2md **at index time**. The extracted text
+goes into the FTS index; the original file is never modified, and no converted copy is written next
+to it.
+
+### Sections
+
+A section is a subdirectory of the notebook, or the `section` field of a reference member. There is
+no per-section config anymore (`todo_exclude` is gone; scoping replaces it).
+
+### Context resolution
+
+Every command that needs a notebook resolves it in this order:
+
+1. Explicit `-n notebook[/section]` (fuzzy-matched notebook name, as today).
+2. The current directory is inside a registered notebook → that notebook, and the section from the
+   path.
+3. The current directory is inside a directory that contains a reference member → that member's
+   notebook and section. Example: working in `~/repos/vizier` resolves to `python-projects/vizier`.
+4. Otherwise → the default notebook.
+
+The MCP server applies the same rules using the client's working directory, plus an optional
+`notebook` argument on each tool.
+
+## Commands
+
+### Kept / reshaped
+
+| Command | Notes |
+|---|---|
+| `nb init [name]` | New. Makes the current directory a notebook. |
+| `nb add <path> [-s section] [--copy] [--no-recursive] [--no-sync]` | Replaces `nb link add`. Writes to `.nb.toml`. |
+| `nb remove <path\|alias>` | Removes a reference member (never deletes the source). |
+| `nb notebooks` | Lists registered notebooks with paths and member counts. |
+| `nb today [--all]` / `nb yesterday` / `nb open friday` | Per-notebook dailies; `--all` shows every notebook's entry for the date. |
+| `nb week [-1] [--all]` | New. Concatenated view of the week's dailies. |
+| `nb new <title>` | Arbitrary note in the current notebook/section. |
+| `nb open <ref>` | Partial-path matching (see below). |
+| `nb list` | Notes in the current notebook (`-s` section, `--all`). |
+| `nb search <query>` | Ranked FTS5/BM25; scoped to the context notebook unless `--all`. |
+| `nb grep <pattern>` | Exact/regex matching over files, same scoping. |
+| `nb todo …` | Scoped listing, general list, triage (see Todos). |
+| `nb record …` | Unchanged capture path; the transcript and summary note go into `-n` or the context notebook. With neither (e.g. started from the tray), it prompts for a notebook when the recording stops. |
+| `nb transcribe <file>` | Kept for audio not recorded by `nb record`; output goes into the context notebook. |
+| `nb inbox …` | Raindrop (unchanged) **plus** phone-captured items. |
+| `nb clip <url>` | Kept. |
+| `nb mcp` | First-class MCP server (see MCP). |
+| `nb index [--force]` | Rebuild the cache. |
+| `nb config …` | Kept, trimmed to the remaining settings. |
+| TUI (`nb todo -i`, etc.) | Kept; todo view regrouped by scope, plus a triage mode. |
+| quickcapture tray app | Kept; starts with Windows and also polls the phone queue. |
+
+### Cut
+
+Semantic embeddings and `localvectordb`; hybrid search; OpenAI provider; in-app AI commands other than
+meeting summaries (`ask`, `assistant`, `research`, `planning`, agentic ask); web viewer (FastAPI and
+uvicorn); daemon; graph / related / stats; share / team and `@owner` / `--mine`; templates; export;
+attachments; aliases and pinned notes (`nb open` partial matching covers this); weekly date mode;
+nested daily paths; `todo_exclude` and per-section config; `nb link` (replaced by `nb add`).
+
+## Dailies
+
+- Layout: `<notebook>/daily/YYYY-MM-DD.md`. One flat folder, no year or week nesting.
+- `nb today` creates the file on first use. Appends still go through one helper so formatting is
+  consistent.
+- `nb week` provides the "what happened earlier this week" view that weekly files used to give.
+- **Carry-over**: `nb today` shows open todos from earlier dailies in the same week, under the day's
+  note. This is a read-time view, not a copy, so completing an item marks it in its original file.
+
+## Todos
+
+### Scoping
+
+`nb todo` shows, in order:
+
+1. **General (N)** — the general todo list, always pinned at the top regardless of scope, so it never
+   goes unseen again.
+2. **The current section** (if the directory resolves to one), expanded.
+3. **The rest of the context notebook**, grouped by section and collapsed to counts by default
+   (`-e/--expand` shows them).
+
+`nb todo --all` shows every notebook. `-n` sets the scope explicitly. Due-date and priority filters
+work as today within the chosen scope.
+
+### The general todo list
+
+`notes_root/todo.md` (already exists as `config.todo.inbox_file`, with `move_todo` in
+`nb/core/todos.py`). It is the landing spot for anything you want to capture now and file later.
+
+`nb todo add "text"`:
+
+- inside a notebook context → that notebook/section (the todo file for the section, or the daily
+  with `--today`)
+- outside any context → the general list
+- `-g/--general` forces the general list; `-n` targets a specific notebook or section
+
+### Triage
+
+`nb todo triage` walks the general list one item at a time: **m**ove (fuzzy pick a notebook/section),
+**d**one, **x** delete, **s**kip. It is built on the existing `move_todo` / `move_todos_batch`. The TUI
+gets the same flow as a mode.
+
+## `nb open` resolution
+
+`nb open tomato/meeting-about-gr` → `tomato/meeting-about-growing-them.md`.
+
+The reference is split into an optional notebook prefix and a path relative to the notebook root.
+If there is no recognizable notebook prefix, the context notebook is used. Candidates are tried in
+order, and the first stage that yields **exactly one** match wins:
+
+1. A date expression (`friday`, `nov 26`, `today`) → that day's daily.
+2. Exact relative path (with or without `.md`).
+3. Exact filename stem anywhere in the notebook.
+4. Prefix match on the relative path (`sec/meet` matches `sec/meeting-notes.md`).
+5. Prefix match on the stem.
+6. Substring match on the relative path.
+
+If a stage yields several matches, it shows a picker limited to those matches rather than falling
+through. If no stage matches anything, it falls back to fuzzy matching over every file in the notebook
+and offers the top candidates ("did you mean…"). The same resolver backs `nb show`, `nb edit` and the
+MCP `read` tool, replacing `resolve_note` / `resolve_note_ref` in `nb/cli/utils.py`.
+
+## Search
+
+- SQLite FTS5 with BM25 ranking over native, reference and converted (all2md) content.
+- Optional trigram index for substring matching, if plain-token search turns out too strict.
+- Scoped to the context notebook by default; `--all` for everything.
+
+## AI
+
+- Anthropic only, via the official SDK, imported lazily.
+- Used for: meeting summaries after `nb record` / `nb transcribe`, and optional Raindrop clip summaries.
+- Everything conversational moves to the MCP-connected agent (Claude Code, Claude Desktop).
+
+## MCP server
+
+`nb mcp` (stdio). Tools resolve the notebook from the client's working directory unless `notebook` is
+given.
+
+| Tool | Purpose |
+|---|---|
+| `search(query, notebook?, all?)` | FTS search; returns paths, snippets, line numbers |
+| `read(ref)` | Read a note using the `nb open` resolver |
+| `list_notes(notebook?, section?)` | Members of a notebook |
+| `today(notebook?)` / `append_daily(text, notebook?)` | Daily note access |
+| `week(notebook?, offset?)` | Week view |
+| `todos(scope?)` | Same scoping as `nb todo` |
+| `add_todo(text, target?)` / `complete_todo(id)` / `move_todo(id, target)` | Todo writes, including triage |
+| `add_file(path, notebook?, section?, copy?)` | `nb add` |
+| `new_note(title, content, notebook?, section?)` | Agent-derived material goes straight into the project |
+| `recordings(notebook?)` / `get_transcript(id)` | Meeting material |
+
+Writes made through MCP keep the existing provenance and audit trail (`nb/mcp/provenance.py`,
+`audit.py`).
+
+## Phone capture (Cloudflare Worker + D1)
+
+### Pieces
+
+- **Worker** (`worker/` in this repo, deployed with Cloudflare's CLI):
+  - `GET /` — a small mobile web form, installable as a PWA. The manifest declares a **Web Share
+    Target**, so on Android any app's share sheet can send text or a URL to it.
+  - `POST /items` — accepts `{text, kind?, target?}` from the form.
+  - `GET /items?pending=1` — returns items not yet acknowledged (for `nb`).
+  - `POST /items/ack` — `{ids: [...]}` marks items pulled.
+- **D1 table** `items(id TEXT PK, created_at, text, kind, target, acked_at)`. A table with an ack flag
+  is enough at this volume; no queue product needed. Acked rows are purged after 30 days.
+- **Auth**: one bearer token, stored as a Worker secret and in `notes_root/.nb/.env`
+  (`NB_CAPTURE_TOKEN`). The form saves the token in localStorage after a one-time setup URL
+  (`/#token=…`). Cloudflare Access is an optional upgrade if a login screen is wanted.
+
+Expected cost: within the free tiers (Workers + D1), with no domain required (`*.workers.dev`).
+
+### Message syntax
+
+Parsed client-side in `nb` (the Worker just stores text), so it can change without a redeploy:
+
+- `buy pruning shears` → todo in the general list
+- `n: idea about the irrigation schedule` → note appended to the default notebook's daily
+- `@tomato fix the trellis` / `@python-projects/vizier …` → todo routed directly to that
+  notebook/section (fuzzy-matched; falls back to the general list if unresolved)
+- a bare URL → handed to the clip pipeline, like a Raindrop item
+
+### Pulling
+
+All three, sharing one `pull_phone_items()` function that is idempotent (it writes first, then acks;
+already-seen IDs are skipped):
+
+1. `nb inbox pull` pulls phone items alongside Raindrop.
+2. The quickcapture tray app polls every few minutes. It is registered to start with Windows.
+3. An opportunistic pull at the start of `nb todo` / `nb today`, at most every 10 minutes, with a
+   ~1 s timeout and silent failure, so it never noticeably slows a command.
+
+## Performance
+
+- Lazy command loading (a Click `LazyGroup`), so `nb todo` imports only the todo modules.
+- Heavy imports (anthropic, httpx, all2md, rich.markdown, deepgram, numpy) happen only inside the
+  commands that use them.
+- A test asserts that importing `nb.cli` does not pull in any of those modules, so regressions get
+  caught.
+- Target: `nb todo` < 250 ms on this machine. Measure after stage 1 and before any rewrite discussion.
+
+## Staged plan
+
+Each stage is its own commit (or PR) with passing tests.
+
+1. **Cuts and startup** — delete the cut modules and dependencies (including embeddings and hybrid
+   search → FTS only), add lazy command loading, and add the import-guard test. Measure.
+2. **Notebook model** — `.nb.toml`, the registry in `config.yaml`, `nb init`, `nb add` / `nb remove`,
+   context resolution, `-n` everywhere. Remove the `linked_notes` table; reset the DB schema.
+3. **Dailies** — flat layout, `nb today --all`, `nb week`, carry-over; delete weekly mode.
+4. **Todos** — scoped listing, pinned general list, context-aware `todo add`, `nb todo triage`; remove
+   `todo_exclude`; TUI regrouping and triage mode.
+5. **`nb open` resolver** — the staged matcher, shared with `show` / `edit` / MCP.
+6. **Recording and transcribe** — route output into the context notebook.
+7. **MCP** — the tool set above.
+8. **Phone capture** — Worker, D1, PWA form, the pull client, quickcapture polling, and Windows
+   startup registration.
+
+## Resolved
+
+- `nb todo add` inside a project goes to the project; the general list is for context-free adds
+  and `-g`.
+- `nb record` without `-n` and without a notebook context (e.g. started from the tray) asks for the
+  destination notebook when the recording stops, not when it starts.
+- `nb grep` stays: it is the exact-match/regex tool, complementary to ranked FTS `nb search`.
