@@ -14,8 +14,7 @@ from click.testing import CliRunner
 from nb import config as config_module
 from nb.cli import cli
 from nb.cli import utils as cli_utils_module
-from nb.config import Config, EmbeddingsConfig, NotebookConfig
-from nb.index import scanner as scanner_module
+from nb.config import Config, NotebookConfig
 from nb.index.db import reset_db
 from nb.index.search import reset_search
 
@@ -46,7 +45,6 @@ def cli_config(tmp_path: Path):
             NotebookConfig(name="projects", date_based=False),
             NotebookConfig(name="work", date_based=False),
         ],
-        embeddings=EmbeddingsConfig(),
         date_format="%Y-%m-%d",
         time_format="%H:%M",
     )
@@ -56,12 +54,8 @@ def cli_config(tmp_path: Path):
         if not nb.is_external:
             (notes_root / nb.name).mkdir(exist_ok=True)
 
-    scanner_module.ENABLE_VECTOR_INDEXING = False
-
     yield cfg
 
-    # Cleanup - IMPORTANT: restore ENABLE_VECTOR_INDEXING to avoid affecting other tests/processes
-    scanner_module.ENABLE_VECTOR_INDEXING = True
     reset_search()  # Must reset before config to avoid stale references
     config_module.reset_config()
     reset_db()

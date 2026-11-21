@@ -58,14 +58,13 @@ def config_get(key: str) -> None:
     \b
     Common keys:
       editor, date_format, time_format, week_start_day
-      embeddings.provider, embeddings.model
-      search.vector_weight, search.score_threshold
+      search.recency_decay_days
       todo.default_sort, todo.inbox_file
       clip.auto_tag_domain, clip.timeout
 
     \b
     Notebook-specific keys (notebook.<name>.<setting>):
-      color, icon, date_based, todo_exclude, template
+      color, icon, date_based, todo_exclude
 
     \b
     Run 'nb config list' for the full set of configurable settings.
@@ -90,14 +89,13 @@ def config_set(key: str, value: str) -> None:
     \b
     Common keys:
       editor, date_format, time_format, week_start_day
-      embeddings.provider, embeddings.model
-      search.vector_weight, search.score_threshold
+      search.recency_decay_days
       todo.default_sort, todo.inbox_file
       clip.auto_tag_domain, clip.timeout
 
     \b
     Notebook-specific keys (notebook.<name>.<setting>):
-      color, icon, date_based, todo_exclude, template
+      color, icon, date_based, todo_exclude
 
     \b
     Examples:
@@ -153,9 +151,7 @@ def config_api_keys() -> None:
 
     \b
     Supported API keys:
-      ANTHROPIC_API_KEY   - For AI commands (llm.provider: anthropic)
-      OPENAI_API_KEY      - For AI commands (llm.provider: openai) or embeddings
-      SERPER_API_KEY      - For web search in research command
+      ANTHROPIC_API_KEY   - For AI summaries (meeting notes, nb summarize)
       DEEPGRAM_API_KEY    - For audio transcription
       RAINDROP_API_KEY    - For inbox/bookmark integration
     """
@@ -165,9 +161,7 @@ def config_api_keys() -> None:
 
     # Define all API keys we care about
     api_keys = [
-        ("ANTHROPIC_API_KEY", "LLM (Anthropic Claude)", "llm.provider: anthropic"),
-        ("OPENAI_API_KEY", "LLM (OpenAI) / Embeddings", "llm.provider: openai"),
-        ("SERPER_API_KEY", "Web Search", "nb ai research"),
+        ("ANTHROPIC_API_KEY", "LLM (Anthropic Claude)", "nb summarize, meeting notes"),
         ("DEEPGRAM_API_KEY", "Audio Transcription", "nb transcribe"),
         ("RAINDROP_API_KEY", "Inbox Integration", "nb inbox"),
     ]

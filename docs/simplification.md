@@ -307,6 +307,28 @@ Each stage is its own commit (or PR) with passing tests.
 8. **Phone capture** — Worker, D1, PWA form, the pull client, quickcapture polling, and Windows
    startup registration.
 
+## Stage 1 notes (done 2026-11-20)
+
+Startup after stage 1: `nb --version` ~150 ms, `nb todo --help` ~315 ms (was ~880 ms);
+importing `nb.cli` dropped from ~315 ms to ~47 ms. Search is FTS5 in `index.db` (schema v21).
+
+Carried into later stages:
+
+- **`nb add` name clash**: `nb add` currently appends text to a note. Stage 2 repurposes it
+  for adding files to a notebook, so the append behavior needs a new home (`nb log` already
+  covers most of it).
+- **`@owner` leftovers**: `--owner`/`--mine` are gone, but `Todo.owner`, `OWNER_PATTERN` and
+  the `todos.owner` column remain until the todo rewrite (stage 4) and the schema reset.
+- **`Attachment` model** fields remain on `Note`/`Todo` (always empty); remove with the
+  stage 2 model changes.
+- **LLM client**: still raw httpx against the Messages API. Moving it to the official
+  `anthropic` SDK (imported lazily) is a follow-up; the default models are still
+  `claude-sonnet-4-5` / `claude-haiku-4-5`. `temperature` is no longer sent by default,
+  because current models reject custom sampling, and `max_tokens` defaults to 16000.
+- **Sphinx docs** (`docs/source`) still describe removed commands; rewrite once the
+  command set settles.
+- An existing `.nb/vectors/` directory is no longer used and can be deleted by hand.
+
 ## Resolved
 
 - `nb todo add` inside a project goes to the project; the general list is for context-free adds

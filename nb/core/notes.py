@@ -143,7 +143,6 @@ def create_note(
     title: str | None = None,
     dt: date | None = None,
     tags: list[str] | None = None,
-    template: str | None = None,
     notes_root: Path | None = None,
 ) -> Path:
     """Create a new note at the specified path.
@@ -153,7 +152,6 @@ def create_note(
         title: Optional title for the note
         dt: Date for the note (defaults to today)
         tags: Optional list of tags
-        template: Optional template name to use
         notes_root: Override notes root directory
 
     Returns:
@@ -178,26 +176,7 @@ def create_note(
     # Create directory structure
     full_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Generate content - use template if specified
-    if template:
-        from nb.core.templates import read_template, render_template
-
-        # Always use config's notes_root for templates (templates are global, not per-notes-root)
-        template_content = read_template(template)
-        if template_content:
-            # Determine notebook from path
-            notebook = path.parts[0] if len(path.parts) > 1 else None
-            content = render_template(
-                template_content,
-                title=title,
-                notebook=notebook,
-                dt=dt,
-            )
-        else:
-            # Template not found, fall back to default
-            content = create_note_template(title=title, dt=dt, tags=tags)
-    else:
-        content = create_note_template(title=title, dt=dt, tags=tags)
+    content = create_note_template(title=title, dt=dt, tags=tags)
 
     # Write file
     full_path.write_text(content, encoding="utf-8")
@@ -881,7 +860,7 @@ def _reindex_note_after_edit(path: Path, notes_root: Path) -> None:
     # Internal note - do a full re-index (note metadata + todos)
     from nb.index.scanner import index_note
 
-    index_note(path, notes_root, index_vectors=True)
+    index_note(path, notes_root)
 
     # Git auto-commit for edited note
     from nb.core.git import auto_commit_file

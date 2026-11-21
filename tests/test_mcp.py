@@ -8,7 +8,6 @@ logic is unit-tested here with a stubbed search.
 
 from __future__ import annotations
 
-import os
 from datetime import date, datetime
 
 import pytest
@@ -23,11 +22,6 @@ from nb.mcp.tools_memory import (
     read_note,
     recall,
     remember,
-)
-
-requires_openai_key = pytest.mark.skipif(
-    not os.getenv("OPENAI_API_KEY"),
-    reason="requires OPENAI_API_KEY environment variable",
 )
 
 
@@ -257,8 +251,6 @@ def test_recall_unknown_scope_rejected(mcp_ctx: MemoryContext) -> None:
     assert "not readable" in out
 
 
-@pytest.mark.vectorized
-@requires_openai_key
 def test_remember_then_recall_roundtrip(mcp_ctx: MemoryContext) -> None:
     remember(mcp_ctx, "Tom's favourite database for side projects is SQLite.")
     out = recall(mcp_ctx, "what database does Tom like for side projects")

@@ -23,11 +23,9 @@ from .models import (
     NotebookConfig,
     RaindropConfig,
     RecorderConfig,
-    TeamConfig,
 )
 from .parsers import (
     _parse_clip_config,
-    _parse_embeddings,
     _parse_git_config,
     _parse_inbox_config,
     _parse_kanban_boards,
@@ -36,7 +34,6 @@ from .parsers import (
     _parse_notebooks,
     _parse_recorder_config,
     _parse_search,
-    _parse_team_config,
     _parse_todo_config,
     _parse_todo_views,
     expand_path,
@@ -103,7 +100,6 @@ def load_config(config_path: Path | None = None) -> Config:
     # Note: linked_todos and linked_notes are stored in the database, not config
     todo_views = _parse_todo_views(data.get("todo_views", []))
     kanban_boards = _parse_kanban_boards(data.get("kanban_boards", []))
-    embeddings = _parse_embeddings(data.get("embeddings"))
     search = _parse_search(data.get("search"))
     todo_config = _parse_todo_config(data.get("todo"))
     recorder_config = _parse_recorder_config(data.get("recorder"))
@@ -112,7 +108,6 @@ def load_config(config_path: Path | None = None) -> Config:
     git_config = _parse_git_config(data.get("git"))
     llm_config = _parse_llm_config(data.get("llm"))
     mcp_config = _parse_mcp_config(data.get("mcp"))
-    team_config = _parse_team_config(data.get("team"))
     date_format = data.get("date_format", "%Y-%m-%d")
     time_format = data.get("time_format", "%H:%M")
     daily_title_format = data.get("daily_title_format", "%A, %B %d, %Y")
@@ -125,7 +120,6 @@ def load_config(config_path: Path | None = None) -> Config:
         notebooks=notebooks,
         todo_views=todo_views,
         kanban_boards=kanban_boards,
-        embeddings=embeddings,
         search=search,
         todo=todo_config,
         recorder=recorder_config,
@@ -134,7 +128,6 @@ def load_config(config_path: Path | None = None) -> Config:
         git=git_config,
         llm=llm_config,
         mcp=mcp_config,
-        team=team_config,
         date_format=date_format,
         time_format=time_format,
         daily_title_format=daily_title_format,
@@ -204,7 +197,7 @@ def _serialize_notebook(nb: NotebookConfig) -> dict[str, Any]:
     """Serialize a NotebookConfig to a dict.
 
     Always includes: name, date_based
-    Conditionally includes: todo_exclude (if True), path, color, icon, template, sections (if not None/empty)
+    Conditionally includes: todo_exclude (if True), path, color, icon, sections (if not None/empty)
 
     """
     result: dict[str, Any] = {
@@ -219,8 +212,6 @@ def _serialize_notebook(nb: NotebookConfig) -> dict[str, Any]:
         result["color"] = nb.color
     if nb.icon is not None:
         result["icon"] = nb.icon
-    if nb.template is not None:
-        result["template"] = nb.template
     if nb.shared:
         result["shared"] = True
     if nb.subdir is not None:
@@ -243,8 +234,7 @@ def save_config(config: Config) -> None:
     to Config or its nested dataclasses, ensure they are handled here.
 
     Serialization strategies:
-    - embeddings, todo: All fields serialized (use _serialize_dataclass_fields)
-    - search: All fields except serper_api_key (use env var for security)
+    - search, todo: All fields serialized (use _serialize_dataclass_fields)
     - recorder: Only non-default values, excluding deepgram_api_key (security)
     - clip: Only non-default values (compare with defaults instance)
     - inbox: Only non-default values, with nested raindrop config
@@ -255,13 +245,7 @@ def save_config(config: Config) -> None:
     # Notebooks: custom serialization with conditional fields
     notebooks_data = [_serialize_notebook(nb) for nb in config.notebooks]
 
-    # Embeddings: all fields except api_key (use env var for security)
-    embeddings_data = _serialize_dataclass_fields(
-        config.embeddings, exclude={"api_key"}
-    )
-
-    # Search: all fields except api_key (use env var for security)
-    search_data = _serialize_dataclass_fields(config.search, exclude={"serper_api_key"})
+    search_data = _serialize_dataclass_fields(config.search)
 
     # Todo: all fields
     todo_data = _serialize_dataclass_fields(config.todo)
@@ -302,14 +286,9 @@ def save_config(config: Config) -> None:
     mcp_defaults = McpConfig()
     mcp_data = _serialize_dataclass_fields(config.mcp, defaults=mcp_defaults)
 
-    # Team: only non-default (non-None) values
-    team_data = _serialize_dataclass_fields(config.team, defaults=TeamConfig())
-
     # LLM: only non-default values, exclude api_key (use env var)
     llm_data: dict[str, Any] = {}
     llm_defaults = LLMConfig()
-    if config.llm.provider != llm_defaults.provider:
-        llm_data["provider"] = config.llm.provider
     if config.llm.base_url:
         llm_data["base_url"] = config.llm.base_url
     if config.llm.max_tokens != llm_defaults.max_tokens:
@@ -356,7 +335,6 @@ def save_config(config: Config) -> None:
                 }
                 for board in config.kanban_boards
             ],
-            "embeddings": embeddings_data,
             "search": search_data,
             "todo": todo_data,
             "date_format": config.date_format,
@@ -379,8 +357,6 @@ def save_config(config: Config) -> None:
         data["llm"] = llm_data
     if mcp_data:
         data["mcp"] = mcp_data
-    if team_data:
-        data["team"] = team_data
 
     config.config_path.parent.mkdir(parents=True, exist_ok=True)
 

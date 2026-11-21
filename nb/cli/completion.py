@@ -180,14 +180,6 @@ def complete_note_ref(
         items: list[CompletionItem] = []
         seen: set[str] = set()
 
-        # 1. Aliases (highest priority) -- value round-trips via get_note_by_alias.
-        from nb.core.aliases import list_note_aliases
-
-        for alias, _path, _nb in list_note_aliases():
-            if alias.lower().startswith(incomplete_l) and alias not in seen:
-                seen.add(alias)
-                items.append(CompletionItem(alias, help="alias"))
-
         # 2. Notebook drill-in entries ("work/") -- namespace type for clean drilling.
         for name in config.notebook_names():
             if name.lower().startswith(incomplete_l):

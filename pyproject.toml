@@ -23,11 +23,7 @@ dependencies = [
     "python-dateutil>=2.8", # fuzzy date parsing
     "python-frontmatter>=1.0", # yaml frontmatter
     "rich>=13.0", # pretty printing in CLI
-    "localvectordb",
-    "psutil>=7.1.3",
-    "httpx>=0.27.0", # web clipping
-    "fastapi>=0.115.0", # web viewer backend
-    "uvicorn>=0.30.0", # ASGI server for the web viewer
+    "httpx>=0.27.0", # web clipping, Raindrop, Anthropic API
     "all2md[all,ocr,pdf_layout]>=1.4.0",
     "pyperclip>=1.11.0",
     "wijjit",
@@ -38,7 +34,6 @@ dependencies = [
 [project.scripts]
 nb = "nb.cli:main"
 nbt = "nb.cli:main_todo"
-nb-daemon = "nb.daemon:main"
 nb-mcp = "nb.mcp.server:main"
 
 [project.optional-dependencies]
@@ -51,12 +46,6 @@ recorder = [
     # (USB headphones, Bluetooth, onboard) instead of relying on Realtek's
     # Stereo Mix, which only taps the onboard chip. See nb/recorder/audio.py.
     "soundcard>=0.4.2; sys_platform == 'win32'",
-]
-calendar = [
-    "pywin32>=306; sys_platform == 'win32'",
-]
-daemon = [
-    "watchdog>=4.0.0",
 ]
 mcp = [
     "fastmcp>=2.0.0",
@@ -71,8 +60,6 @@ all = [
     "numpy>=2.4.6",
     "deepgram-sdk>=3.0.0",
     "soundcard>=0.4.2; sys_platform == 'win32'",
-    "pywin32>=306; sys_platform == 'win32'",
-    "watchdog>=4.0.0",
     "fastmcp>=2.0.0",
     "pystray>=0.19.0; sys_platform == 'win32'",
     "Pillow>=10.0.0; sys_platform == 'win32'",
@@ -103,7 +90,6 @@ addopts = "-v --tb=short"
 filterwarnings = ["ignore::DeprecationWarning"]
 markers = [
     "contract: tests requiring real API keys (run with pytest -m contract)",
-    "vectorized: tests requiring vector indexing and embeddings API",
     "slow: slow-running tests",
 ]
 

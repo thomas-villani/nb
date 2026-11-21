@@ -13,7 +13,7 @@ from typing import Any
 _logger = logging.getLogger(__name__)
 
 # Current schema version
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 
 # Phase 1 schema: notes, tags, links
 SCHEMA_V1 = """
@@ -362,6 +362,31 @@ ALTER TABLE todos ADD COLUMN owner TEXT;
 CREATE INDEX IF NOT EXISTS idx_todos_owner ON todos(owner);
 """
 
+# Phase 21: native full-text search (replaces localvectordb).
+# External-content FTS5 over notes(title, content), kept in sync by triggers so every
+# code path that writes the notes table is indexed. Requires PRAGMA recursive_triggers
+# (set in Database.connect) so INSERT OR REPLACE fires the delete trigger for the old row.
+SCHEMA_V21 = """
+CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
+    title, content,
+    content='notes', content_rowid='rowid',
+    tokenize='porter unicode61', prefix='2 3'
+);
+CREATE TRIGGER IF NOT EXISTS notes_fts_ai AFTER INSERT ON notes BEGIN
+    INSERT INTO notes_fts(rowid, title, content) VALUES (new.rowid, new.title, new.content);
+END;
+CREATE TRIGGER IF NOT EXISTS notes_fts_ad AFTER DELETE ON notes BEGIN
+    INSERT INTO notes_fts(notes_fts, rowid, title, content)
+    VALUES ('delete', old.rowid, old.title, old.content);
+END;
+CREATE TRIGGER IF NOT EXISTS notes_fts_au AFTER UPDATE ON notes BEGIN
+    INSERT INTO notes_fts(notes_fts, rowid, title, content)
+    VALUES ('delete', old.rowid, old.title, old.content);
+    INSERT INTO notes_fts(rowid, title, content) VALUES (new.rowid, new.title, new.content);
+END;
+INSERT INTO notes_fts(notes_fts) VALUES ('rebuild');
+"""
+
 # Migration scripts (indexed by target version)
 MIGRATIONS: dict[int, str] = {
     1: SCHEMA_V1,
@@ -384,6 +409,7 @@ MIGRATIONS: dict[int, str] = {
     18: SCHEMA_V18,
     19: SCHEMA_V19,
     20: SCHEMA_V20,
+    21: SCHEMA_V21,
 }
 
 
@@ -394,10 +420,9 @@ class Database:
         self.path = path
         self._conn: sqlite3.Connection | None = None
         # Re-entrant lock serializing access to the single shared connection.
-        # The web viewer (FastAPI/uvicorn) dispatches request handlers across a
-        # threadpool, so the connection is opened with check_same_thread=False
-        # and every statement is guarded by this lock to keep one-writer-at-a-time
-        # semantics. The CLI is single-threaded, so the lock is uncontended there.
+        # The TUI runs searches via asyncio.to_thread, so the connection is opened
+        # with check_same_thread=False and every statement is guarded by this lock
+        # to keep one-writer-at-a-time semantics. Uncontended in the plain CLI.
         self._lock = threading.RLock()
 
     def connect(self) -> sqlite3.Connection:
@@ -408,6 +433,8 @@ class Database:
             self._conn.row_factory = sqlite3.Row
             # Enable foreign keys
             self._conn.execute("PRAGMA foreign_keys = ON")
+            # Needed so INSERT OR REPLACE on notes fires the FTS delete trigger
+            self._conn.execute("PRAGMA recursive_triggers = ON")
         return self._conn
 
     def close(self) -> None:
@@ -526,10 +553,10 @@ def rebuild_db(db: Database) -> None:
     This is useful when the data format has changed and a clean
     reindex is needed.
 
-    Also clears the localvectordb index to prevent ghost search results.
     """
     # Drop all tables in reverse dependency order
     tables = [
+        "notes_fts",
         "todo_sections",
         "note_sections",
         "todo_tags",
@@ -554,23 +581,6 @@ def rebuild_db(db: Database) -> None:
             _logger.debug("Failed to drop table %s: %s", table, e)
 
     db.commit()
-
-    # Clear localvectordb to prevent ghost search results
-    try:
-        import shutil
-
-        from nb.config import get_config
-
-        config = get_config()
-        vectors_path = config.vectors_path
-        if vectors_path.exists():
-            shutil.rmtree(vectors_path)
-        # Also reset the search singleton so it recreates from scratch
-        from nb.index.search import reset_search
-
-        reset_search()
-    except Exception as e:
-        _logger.debug("Failed to clear vector index during rebuild: %s", e)
 
     # Recreate schema from scratch
     apply_migrations(db)

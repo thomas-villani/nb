@@ -1,15 +1,6 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.13"
-
-[[package]]
-name = "aiosqlite"
-version = "0.22.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/4e/8a/64761f4005f17809769d23e518d915db74e6310474e733e3593cfc854ef1/aiosqlite-0.22.1.tar.gz", hash = "sha256:043e0bd78d32888c0a9ca90fc788b38796843360c855a7262a532813133a0650", size = 14821, upload-time = "2025-12-23T19:25:43.997Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/00/b7/e3bf5133d697a08128598c8d0abc5e16377b51465a33756de24fa7dee953/aiosqlite-0.22.1-py3-none-any.whl", hash = "sha256:21c002eb13823fad740196c5a2e9d8e62f6243bd9e7e4a1f87fb5e44ecb4fceb", size = 17405, upload-time = "2025-12-23T19:25:42.139Z" },
-]
 
 [[package]]
 name = "alabaster"
@@ -70,66 +61,13 @@ all = [
     { name = "tqdm" },
     { name = "watchdog" },
 ]
-docx = [
-    { name = "python-docx" },
-]
-epub = [
-    { name = "ebooklib" },
-]
-html = [
-    { name = "beautifulsoup4" },
-    { name = "chardet" },
-    { name = "httpx" },
-]
-markdown = [
-    { name = "chardet" },
-    { name = "mistune" },
-]
 ocr = [
     { name = "pillow" },
     { name = "pytesseract" },
 ]
-odf = [
-    { name = "odfpy" },
-]
-openapi = [
-    { name = "pyyaml" },
-]
-org = [
-    { name = "chardet" },
-    { name = "orgparse" },
-]
-pdf = [
-    { name = "pymupdf" },
-]
 pdf-layout = [
     { name = "pymupdf" },
     { name = "pymupdf-layout" },
-]
-pptx = [
-    { name = "defusedxml" },
-    { name = "python-pptx" },
-]
-rst = [
-    { name = "chardet" },
-    { name = "docutils" },
-]
-rtf = [
-    { name = "pyth3" },
-    { name = "six" },
-]
-xlsx = [
-    { name = "chardet" },
-    { name = "openpyxl" },
-]
-
-[[package]]
-name = "annotated-doc"
-version = "0.0.4"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/57/ba/046ceea27344560984e26a590f90bc7f4a75b06701f653222458922b558c/annotated_doc-0.0.4.tar.gz", hash = "sha256:fbcda96e87e9c92ad167c2e53839e57503ecfda18804ea28102353485033faa4", size = 7288, upload-time = "2025-11-10T22:07:42.062Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/1e/d3/26bf1008eb3d2daa8ef4cacc7f3bfdc11818d111f7e2d0201bc6e3b49d45/annotated_doc-0.0.4-py3-none-any.whl", hash = "sha256:571ac1dc6991c450b25a9c2d84a3705e2ae7a53467b5d111c24fa8baabbed320", size = 5303, upload-time = "2025-11-10T22:07:40.673Z" },
 ]
 
 [[package]]
@@ -766,25 +704,6 @@ wheels = [
 ]
 
 [[package]]
-name = "faiss-cpu"
-version = "1.14.3"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy" },
-    { name = "packaging" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/83/b0/48c083d01b7b68c463c1d56507147a9d733f791e1c469a77215a872a9fb5/faiss_cpu-1.14.3-cp310-abi3-macosx_14_0_arm64.whl", hash = "sha256:a9369863290a3f0e033757e4c10577b6ef7431f1cede394dabd0a137e4e2ed45", size = 4768290, upload-time = "2026-06-13T02:19:03.427Z" },
-    { url = "https://files.pythonhosted.org/packages/ab/34/6b04ef5bae3eada6b5a9457d7875cce041c040d53c890815cbd1e9821c65/faiss_cpu-1.14.3-cp310-abi3-macosx_15_0_x86_64.whl", hash = "sha256:f9d0e84d909194f63f027bbd3c1e35e905e48c9345c2db6e6f24da09a6bc5906", size = 6925734, upload-time = "2026-06-13T02:19:05.232Z" },
-    { url = "https://files.pythonhosted.org/packages/7c/8a/b451af4b3c6dd18749ecfb58ccb68503b77e49c9aa4a89d950e9d521e058/faiss_cpu-1.14.3-cp310-abi3-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:1d734cfa9ac90b6a5dfed3a27cb706d05f22824703dafc3969b4e2071877a31c", size = 9661210, upload-time = "2026-06-13T02:19:06.99Z" },
-    { url = "https://files.pythonhosted.org/packages/a0/ed/57335bc18c9e18677587bec9bf070c675b29c8e683e13f4def0440731ca0/faiss_cpu-1.14.3-cp310-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8780b526c06e57aad90a8c4655dfba2ff1b3195bd600ff4499752fc45159c9fc", size = 18506292, upload-time = "2026-06-13T02:19:09.621Z" },
-    { url = "https://files.pythonhosted.org/packages/e7/d3/c6ca8c44a63b909e78aa8a69e14501c79c89613e62261d58455ea603d710/faiss_cpu-1.14.3-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:b28ba083e8c02f2c9be03783402537fd3f00d27e68799c44bf88931500ee12ec", size = 11238800, upload-time = "2026-06-13T02:19:12.821Z" },
-    { url = "https://files.pythonhosted.org/packages/93/5f/b405692913a301251749cb175cb3f564ed257fdaa80a22c9a36444d0095d/faiss_cpu-1.14.3-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:cdcb90850cb4b7c27d270839b37bcc0dc8d1fb6a62d1e13053e51ac95061ca25", size = 19237637, upload-time = "2026-06-13T02:19:15.531Z" },
-    { url = "https://files.pythonhosted.org/packages/1d/c1/2fb14f58ff74d7a7d6fd13084c016d9b144ce0bcdf77f6526cc2e4828278/faiss_cpu-1.14.3-cp313-cp313-win_amd64.whl", hash = "sha256:ea2340f675db59af8db6da4535b541ce6948d68a008989c656c292c7b0c77127", size = 16162836, upload-time = "2026-06-13T02:19:25.529Z" },
-    { url = "https://files.pythonhosted.org/packages/fd/aa/100d3b706b8e2aa561e2673ed7d07c4c7c26f92d938a88d193dd54f90c45/faiss_cpu-1.14.3-cp314-cp314-win_amd64.whl", hash = "sha256:54b0ea832be5bce75ef9abf1297fe4613d760bf7cfe7a963da040cb0314e8f58", size = 16444608, upload-time = "2026-06-13T02:19:27.992Z" },
-]
-
-[[package]]
 name = "fakeredis"
 version = "2.33.0"
 source = { registry = "https://pypi.org/simple" }
@@ -800,22 +719,6 @@ wheels = [
 [package.optional-dependencies]
 lua = [
     { name = "lupa" },
-]
-
-[[package]]
-name = "fastapi"
-version = "0.137.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "annotated-doc" },
-    { name = "pydantic" },
-    { name = "starlette" },
-    { name = "typing-extensions" },
-    { name = "typing-inspection" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/b1/e5b92c59d2c37817e77c1a8c2fc1f79cdcc04c68253e5406b43e3204cba7/fastapi-0.137.1.tar.gz", hash = "sha256:822360704230d9533d8d9475399613525968aa2f0b5bd2a3ccc9f18c88fd541c", size = 408293, upload-time = "2026-06-15T11:28:20.79Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/da/35/380b9a5922f4340e51c309cde09e5bd32e62f02302971bee30dc15aa0624/fastapi-0.137.1-py3-none-any.whl", hash = "sha256:64f6983c59e45c4b9fdc44e57cb8035c2451ee91ea8e8ec042aca37de7cf6b69", size = 121877, upload-time = "2026-06-15T11:28:19.523Z" },
 ]
 
 [[package]]
@@ -1150,75 +1053,6 @@ wheels = [
 ]
 
 [[package]]
-name = "localvectordb"
-version = "0.1.0rc1"
-source = { path = "wheels/localvectordb-0.1.0rc1-py3-none-any.whl" }
-dependencies = [
-    { name = "aiosqlite" },
-    { name = "all2md", extra = ["docx", "epub", "html", "markdown", "odf", "openapi", "org", "pdf", "pptx", "rst", "rtf", "xlsx"] },
-    { name = "beautifulsoup4" },
-    { name = "faiss-cpu" },
-    { name = "httpx" },
-    { name = "numpy" },
-    { name = "psutil" },
-    { name = "tiktoken" },
-]
-wheels = [
-    { filename = "localvectordb-0.1.0rc1-py3-none-any.whl", hash = "sha256:2629650929edacd9a9bdc226c4b8b478040c5f397f34021de4b7f8831c5d8d54" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "aiosqlite", specifier = ">=0.22.1" },
-    { name = "all2md", extras = ["archive", "enex", "fb2", "html-readability", "latex", "outlook", "sanitizer", "textile", "wiki"], marker = "extra == 'all'", specifier = ">=1.7.1" },
-    { name = "all2md", extras = ["archive", "enex", "fb2", "html-readability", "latex", "outlook", "sanitizer", "textile", "wiki"], marker = "extra == 'file-extraction'", specifier = ">=1.7.1" },
-    { name = "all2md", extras = ["docx", "epub", "html", "markdown", "odf", "openapi", "org", "pdf", "pptx", "rst", "rtf", "xlsx"], specifier = ">=1.7.1" },
-    { name = "all2md", extras = ["ocr"], marker = "extra == 'file-extraction-ocr'", specifier = ">=1.7.1" },
-    { name = "bcrypt", marker = "extra == 'all'", specifier = ">=5.0.0" },
-    { name = "bcrypt", marker = "extra == 'server'", specifier = ">=5.0.0" },
-    { name = "beautifulsoup4", specifier = ">=4.14.2" },
-    { name = "cachelib", marker = "extra == 'all'", specifier = ">=0.14.0" },
-    { name = "cachelib", marker = "extra == 'server'", specifier = ">=0.14.0" },
-    { name = "click", marker = "extra == 'all'", specifier = ">=8.2" },
-    { name = "click", marker = "extra == 'server'", specifier = ">=8.2" },
-    { name = "faiss-cpu", specifier = ">=1.14.2" },
-    { name = "fastapi", marker = "extra == 'all'", specifier = ">=0.136.3" },
-    { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.136.3" },
-    { name = "fastmcp", marker = "extra == 'all'", specifier = ">=3.4.1" },
-    { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=3.4.1" },
-    { name = "h5py", marker = "extra == 'benchmark'", specifier = ">=3.0.0" },
-    { name = "httpx", specifier = ">=0.28.1" },
-    { name = "matplotlib", marker = "extra == 'all'", specifier = ">=3.10.9" },
-    { name = "matplotlib", marker = "extra == 'visualization'", specifier = ">=3.10.9" },
-    { name = "matplotlib", marker = "extra == 'visualization-interactive'", specifier = ">=3.10.9" },
-    { name = "numpy", specifier = ">=2.4.6" },
-    { name = "plotly", marker = "extra == 'visualization-interactive'", specifier = ">=5.15.0" },
-    { name = "psutil", specifier = ">=5.9.0" },
-    { name = "python-multipart", marker = "extra == 'all'", specifier = ">=0.0.32" },
-    { name = "python-multipart", marker = "extra == 'server'", specifier = ">=0.0.32" },
-    { name = "scikit-learn", marker = "extra == 'all'", specifier = ">=1.9.0" },
-    { name = "scikit-learn", marker = "extra == 'visualization'", specifier = ">=1.9.0" },
-    { name = "scikit-learn", marker = "extra == 'visualization-interactive'", specifier = ">=1.9.0" },
-    { name = "sentence-transformers", marker = "extra == 'all'", specifier = ">=3.0.0" },
-    { name = "sentence-transformers", marker = "extra == 'sentence-transformers'", specifier = ">=3.0.0" },
-    { name = "slowapi", marker = "extra == 'all'", specifier = ">=0.1.9" },
-    { name = "slowapi", marker = "extra == 'server'", specifier = ">=0.1.9" },
-    { name = "sse-starlette", marker = "extra == 'all'", specifier = ">=3.4.4" },
-    { name = "sse-starlette", marker = "extra == 'server'", specifier = ">=3.4.4" },
-    { name = "tiktoken", specifier = ">=0.13.0" },
-    { name = "tomli-w", marker = "extra == 'all'", specifier = ">=1.2.0" },
-    { name = "tomli-w", marker = "extra == 'server'", specifier = ">=1.2.0" },
-    { name = "torch", marker = "extra == 'all'", specifier = ">=2.12.1" },
-    { name = "torch", marker = "extra == 'local-embeddings'", specifier = ">=2.12.1" },
-    { name = "torch", marker = "extra == 'sentence-transformers'", specifier = ">=2.12.1" },
-    { name = "transformers", marker = "extra == 'all'", specifier = ">=4.40.0" },
-    { name = "transformers", marker = "extra == 'local-embeddings'", specifier = ">=4.40.0" },
-    { name = "uvicorn", extras = ["standard"], marker = "extra == 'all'", specifier = ">=0.49.0" },
-    { name = "uvicorn", extras = ["standard"], marker = "extra == 'server'", specifier = ">=0.49.0" },
-]
-provides-extras = ["all", "benchmark", "file-extraction", "file-extraction-ocr", "local-embeddings", "mcp", "sentence-transformers", "server", "visualization", "visualization-interactive"]
-
-[[package]]
 name = "lupa"
 version = "2.6"
 source = { registry = "https://pypi.org/simple" }
@@ -1529,23 +1363,19 @@ wheels = [
 
 [[package]]
 name = "nb-cli"
-version = "0.8.1"
+version = "0.8.2"
 source = { editable = "." }
 dependencies = [
     { name = "all2md", extra = ["all", "ocr", "pdf-layout"] },
     { name = "click" },
-    { name = "fastapi" },
     { name = "gitpython" },
     { name = "httpx" },
-    { name = "localvectordb" },
-    { name = "psutil" },
     { name = "pyperclip" },
     { name = "python-dateutil" },
     { name = "python-dotenv" },
     { name = "python-frontmatter" },
     { name = "pyyaml" },
     { name = "rich" },
-    { name = "uvicorn" },
     { name = "wijjit" },
 ]
 
@@ -1556,17 +1386,9 @@ all = [
     { name = "numpy" },
     { name = "pillow", marker = "sys_platform == 'win32'" },
     { name = "pystray", marker = "sys_platform == 'win32'" },
-    { name = "pywin32", marker = "sys_platform == 'win32'" },
     { name = "soundcard", marker = "sys_platform == 'win32'" },
     { name = "sounddevice" },
     { name = "soundfile" },
-    { name = "watchdog" },
-]
-calendar = [
-    { name = "pywin32", marker = "sys_platform == 'win32'" },
-]
-daemon = [
-    { name = "watchdog" },
 ]
 dev = [
     { name = "black" },
@@ -1605,19 +1427,16 @@ requires-dist = [
     { name = "click", specifier = ">=8.0" },
     { name = "deepgram-sdk", marker = "extra == 'all'", specifier = ">=3.0.0" },
     { name = "deepgram-sdk", marker = "extra == 'recorder'", specifier = ">=3.0.0" },
-    { name = "fastapi", specifier = ">=0.115.0" },
     { name = "fastmcp", marker = "extra == 'all'", specifier = ">=2.0.0" },
     { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=2.0.0" },
     { name = "gitpython", specifier = ">=3.1.0" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "isort", marker = "extra == 'dev'", specifier = ">=7.0.0" },
-    { name = "localvectordb", path = "wheels/localvectordb-0.1.0rc1-py3-none-any.whl" },
     { name = "mypy", marker = "extra == 'dev'" },
     { name = "numpy", marker = "extra == 'all'", specifier = ">=2.4.6" },
     { name = "numpy", marker = "extra == 'recorder'", specifier = ">=2.4.0" },
     { name = "pillow", marker = "sys_platform == 'win32' and extra == 'all'", specifier = ">=10.0.0" },
     { name = "pillow", marker = "sys_platform == 'win32' and extra == 'quickcapture'", specifier = ">=10.0.0" },
-    { name = "psutil", specifier = ">=7.1.3" },
     { name = "pyperclip", specifier = ">=1.11.0" },
     { name = "pystray", marker = "sys_platform == 'win32' and extra == 'all'", specifier = ">=0.19.0" },
     { name = "pystray", marker = "sys_platform == 'win32' and extra == 'quickcapture'", specifier = ">=0.19.0" },
@@ -1626,8 +1445,6 @@ requires-dist = [
     { name = "python-dateutil", specifier = ">=2.8" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
     { name = "python-frontmatter", specifier = ">=1.0" },
-    { name = "pywin32", marker = "sys_platform == 'win32' and extra == 'all'", specifier = ">=306" },
-    { name = "pywin32", marker = "sys_platform == 'win32' and extra == 'calendar'", specifier = ">=306" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rich", specifier = ">=13.0" },
     { name = "ruff", marker = "extra == 'dev'" },
@@ -1642,12 +1459,9 @@ requires-dist = [
     { name = "types-pyperclip", marker = "extra == 'dev'", specifier = ">=1.9.0.20250801" },
     { name = "types-python-dateutil", marker = "extra == 'dev'", specifier = ">=2.9.0.20251115" },
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.12.20250915" },
-    { name = "uvicorn", specifier = ">=0.30.0" },
-    { name = "watchdog", marker = "extra == 'all'", specifier = ">=4.0.0" },
-    { name = "watchdog", marker = "extra == 'daemon'", specifier = ">=4.0.0" },
     { name = "wijjit", path = "wheels/wijjit-0.1.0a0-py3-none-any.whl" },
 ]
-provides-extras = ["recorder", "calendar", "daemon", "mcp", "quickcapture", "all", "dev", "docs"]
+provides-extras = ["recorder", "mcp", "quickcapture", "all", "dev", "docs"]
 
 [[package]]
 name = "networkx"
@@ -1766,7 +1580,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "colorclass" },
     { name = "easygui" },
-    { name = "msoffcrypto-tool", marker = "(platform_python_implementation != 'PyPy' and sys_platform == 'darwin') or (platform_python_implementation != 'PyPy' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32')" },
+    { name = "msoffcrypto-tool", marker = "platform_python_implementation != 'PyPy' or (sys_platform != 'darwin' and sys_platform != 'win32')" },
     { name = "olefile" },
     { name = "pcodedmp" },
     { name = "pyparsing" },

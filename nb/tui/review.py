@@ -83,7 +83,7 @@ def run_review(
     config = get_config()
 
     # Ensure index is up to date
-    index_all_notes(index_vectors=False)
+    index_all_notes()
 
     # Query todos based on scope
     today = date.today()

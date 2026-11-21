@@ -9,76 +9,76 @@ from nb.config import Config
 
 
 class TestSearchCommand:
-    """Tests for 'nb search' command."""
+    """Tests for 'nb search' command (SQLite FTS5)."""
 
-    def test_search_keyword_mode(self, cli_runner: CliRunner, indexed_note):
-        """Test keyword-only search."""
+    def test_search_finds_match(self, cli_runner: CliRunner, indexed_note):
         indexed_note(
             "projects", "search-test.md", "# Search Test\n\nKeyword match here."
         )
+        indexed_note("projects", "other.md", "# Other\n\nNothing relevant.")
 
-        result = cli_runner.invoke(cli, ["search", "--keyword", "Keyword"])
+        result = cli_runner.invoke(cli, ["search", "keyword"])
         assert result.exit_code == 0
-        # Should find the match
+        assert "search-test.md" in result.output
+        assert "other.md" not in result.output
 
     def test_search_with_tag_filter(
         self, cli_runner: CliRunner, mock_cli_config: Config
     ):
-        """Test search filtered by tag."""
-        content = """---
-tags:
-  - python
----
-# Python Tutorial
-
-Python programming guide.
-"""
-        path = mock_cli_config.notes_root / "projects" / "python.md"
-        path.write_text(content)
+        tagged = "---\ntags:\n  - python\n---\n# Python Tutorial\n\nPython programming guide.\n"
+        untagged = "# Rust Tutorial\n\nRust programming guide.\n"
+        (mock_cli_config.notes_root / "projects" / "python.md").write_text(tagged)
+        (mock_cli_config.notes_root / "projects" / "rust.md").write_text(untagged)
         cli_runner.invoke(cli, ["index"])
 
-        result = cli_runner.invoke(
-            cli, ["search", "--keyword", "programming", "-t", "python"]
-        )
+        result = cli_runner.invoke(cli, ["search", "programming", "-t", "python", "-l"])
         assert result.exit_code == 0
+        assert "python.md" in result.output
+        assert "rust.md" not in result.output
 
     def test_search_with_notebook_filter(self, cli_runner: CliRunner, indexed_note):
-        """Test search filtered by notebook."""
         indexed_note("projects", "proj.md", "# Project Notes\n\nImportant content.")
         indexed_note("work", "work.md", "# Work Notes\n\nDifferent important content.")
 
-        result = cli_runner.invoke(
-            cli, ["search", "--keyword", "Important", "-n", "projects"]
-        )
+        result = cli_runner.invoke(cli, ["search", "important", "-n", "projects", "-l"])
         assert result.exit_code == 0
+        assert "proj.md" in result.output
+        assert "work.md" not in result.output
 
     def test_search_no_results(self, cli_runner: CliRunner, indexed_note):
-        """Test search with no matches."""
         indexed_note("projects", "test.md", "# Test\n\nSome content.")
 
-        result = cli_runner.invoke(cli, ["search", "--keyword", "xyznonexistent123"])
+        result = cli_runner.invoke(cli, ["search", "xyznonexistent123"])
         assert result.exit_code == 0
         assert "No results" in result.output
 
     def test_search_with_limit(self, cli_runner: CliRunner, indexed_note):
-        """Test search with result limit."""
         for i in range(5):
             indexed_note(
                 "projects", f"note{i}.md", f"# Note {i}\n\nSearchable content."
             )
 
-        result = cli_runner.invoke(
-            cli, ["search", "--keyword", "Searchable", "--limit", "2"]
+        result = cli_runner.invoke(cli, ["search", "searchable", "--limit", "2", "-l"])
+        assert result.exit_code == 0
+        assert (
+            len([line for line in result.output.splitlines() if line.endswith(".md")])
+            == 2
         )
+
+    def test_search_punctuation_does_not_crash(
+        self, cli_runner: CliRunner, indexed_note
+    ):
+        indexed_note("projects", "c.md", "# C notes\n\nPointers and malloc.")
+
+        result = cli_runner.invoke(cli, ["search", 'malloc() AND "unterminated OR -x'])
         assert result.exit_code == 0
 
-    def test_search_mutually_exclusive_modes(
+    def test_semantic_flag_removed(
         self, cli_runner: CliRunner, mock_cli_config: Config
     ):
-        """Test that --semantic and --keyword are mutually exclusive."""
-        result = cli_runner.invoke(cli, ["search", "--semantic", "--keyword", "test"])
-        assert result.exit_code == 1
-        assert "Cannot use both" in result.output
+        result = cli_runner.invoke(cli, ["search", "--semantic", "test"])
+        assert result.exit_code == 2
+        assert "No such option" in result.output
 
 
 class TestGrepCommand:
@@ -197,14 +197,11 @@ class TestSearchSectionFilter:
         self, cli_runner: CliRunner, mock_cli_config: Config
     ):
         """Test that --section and --exclude-section options are accepted by search."""
-        # Just verify the CLI accepts the options without "no such option" errors.
-        # Actual search may fail without embeddings infrastructure, so we don't
-        # assert exit_code == 0 -- we just verify the option is recognized.
-        result = cli_runner.invoke(cli, ["search", "--keyword", "test", "-S", "docs"])
-        assert "No such option" not in result.output
+        result = cli_runner.invoke(cli, ["search", "test", "-S", "docs"])
+        assert result.exit_code == 0
 
-        result = cli_runner.invoke(cli, ["search", "--keyword", "test", "-xs", "docs"])
-        assert "No such option" not in result.output
+        result = cli_runner.invoke(cli, ["search", "test", "-xs", "docs"])
+        assert result.exit_code == 0
 
 
 class TestIndexCommand:

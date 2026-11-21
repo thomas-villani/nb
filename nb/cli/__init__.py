@@ -13,39 +13,72 @@ if hasattr(sys.stdout, "reconfigure"):
 import click
 
 from nb import __version__
-from nb.cli.ai import register_ai_commands
-from nb.cli.assistant import register_assistant_command
-from nb.cli.attachments import register_attachment_commands
-from nb.cli.clip import register_clip_commands
-from nb.cli.completion import (
-    complete_notebook,
-    handle_powershell_completion,
-    register_completion_commands,
-)
-from nb.cli.config_cmd import register_config_commands
-from nb.cli.daemon import register_daemon_commands
-from nb.cli.export import register_export_commands
-from nb.cli.git import register_git_commands
-from nb.cli.graph import register_graph_commands
-from nb.cli.inbox import register_inbox_commands
-from nb.cli.links import register_link_commands
-from nb.cli.mcp import register_mcp_commands
-from nb.cli.note_links import register_note_link_commands
-from nb.cli.notebooks import register_notebook_commands
-from nb.cli.notes import register_note_commands, today
-from nb.cli.record import register_record_commands
-from nb.cli.related import register_related_commands
-from nb.cli.search import register_search_commands
-from nb.cli.share import register_share_commands
-from nb.cli.stats import register_stats_commands
-from nb.cli.tags import register_tags_commands
-from nb.cli.team import register_team_commands
-from nb.cli.templates import register_template_commands
-from nb.cli.todos import register_todo_commands
-from nb.cli.transcribe import register_transcribe_commands
-from nb.cli.utils import ensure_setup
-from nb.cli.web import register_web_commands
-from nb.quickcapture.cli import register_quickcapture_commands
+
+# Command name -> (module, register function). Modules are imported only when one of
+# their commands is invoked, so `nb todo` doesn't pay for recorder, inbox or AI imports.
+# tests/test_cli_lazy.py checks this table against what each register function adds.
+LAZY_COMMANDS: dict[str, tuple[str, str]] = {
+    **dict.fromkeys(
+        (
+            "add",
+            "cp",
+            "delete",
+            "edit",
+            "history",
+            "last",
+            "list",
+            "log",
+            "mv",
+            "new",
+            "open",
+            "show",
+            "today",
+            "where",
+            "yesterday",
+        ),
+        ("nb.cli.notes", "register_note_commands"),
+    ),
+    **dict.fromkeys(
+        ("grep", "index", "search", "stream"),
+        ("nb.cli.search", "register_search_commands"),
+    ),
+    **dict.fromkeys(("summarize", "tldr"), ("nb.cli.ai", "register_ai_commands")),
+    **dict.fromkeys(("mcp", "serve"), ("nb.cli.mcp", "register_mcp_commands")),
+    **dict.fromkeys(
+        ("backlinks", "links"), ("nb.cli.note_links", "register_note_link_commands")
+    ),
+    "clip": ("nb.cli.clip", "register_clip_commands"),
+    "completion": ("nb.cli.completion", "register_completion_commands"),
+    "config": ("nb.cli.config_cmd", "register_config_commands"),
+    "git": ("nb.cli.git", "register_git_commands"),
+    "inbox": ("nb.cli.inbox", "register_inbox_commands"),
+    "link": ("nb.cli.links", "register_link_commands"),
+    "notebooks": ("nb.cli.notebooks", "register_notebook_commands"),
+    "quickcapture": ("nb.quickcapture.cli", "register_quickcapture_commands"),
+    "record": ("nb.cli.record", "register_record_commands"),
+    "tags": ("nb.cli.tags", "register_tags_commands"),
+    "todo": ("nb.cli.todos", "register_todo_commands"),
+    "transcribe": ("nb.cli.transcribe", "register_transcribe_commands"),
+}
+
+
+def _load_lazy(name: str) -> click.Command | None:
+    """Import the module that owns command NAME and return the command."""
+    import importlib
+
+    target = LAZY_COMMANDS.get(name)
+    if target is None:
+        return None
+    module_name, register_name = target
+    holder = click.Group()
+    getattr(importlib.import_module(module_name), register_name)(holder)
+    return holder.commands.get(name)
+
+
+def _complete_notebook(ctx, param, incomplete):
+    from nb.cli.completion import complete_notebook
+
+    return complete_notebook(ctx, param, incomplete)
 
 
 class AliasedGroup(click.Group):
@@ -66,26 +99,34 @@ class AliasedGroup(click.Group):
 
     # Special aliases that need argument injection
     SPECIAL_ALIASES: ClassVar[dict[str, tuple[str, list[str]]]] = {
-        "ss": ("search", ["--semantic"]),  # ss -> search --semantic
         "ta": ("todo", ["add"]),  # ta -> todo add
         "tdd": ("todo", ["done"]),  # tdd -> todo done
         "now": ("todo", ["--today"]),  # now -> todo --today
     }
 
+    def list_commands(self, ctx: click.Context) -> list[str]:
+        return sorted(set(super().list_commands(ctx)) | set(LAZY_COMMANDS))
+
+    def _get(self, ctx: click.Context, name: str) -> click.Command | None:
+        rv = super().get_command(ctx, name)
+        if rv is None:
+            rv = _load_lazy(name)
+            if rv is not None:
+                self.add_command(rv, name)
+        return rv
+
     def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:
-        # Try original command first
-        rv = super().get_command(ctx, cmd_name)
+        rv = self._get(ctx, cmd_name)
         if rv is not None:
             return rv
 
         # Check simple aliases
         if cmd_name in self.ALIASES:
-            return super().get_command(ctx, self.ALIASES[cmd_name])
+            return self._get(ctx, self.ALIASES[cmd_name])
 
         # Check special aliases (they'll be handled in resolve_command)
         if cmd_name in self.SPECIAL_ALIASES:
-            target_cmd = self.SPECIAL_ALIASES[cmd_name][0]
-            return super().get_command(ctx, target_cmd)
+            return self._get(ctx, self.SPECIAL_ALIASES[cmd_name][0])
 
         return None
 
@@ -159,7 +200,7 @@ def _print_about(ctx, param, value):
     "--notebook",
     "-n",
     help="Notebook for default today action",
-    shell_complete=complete_notebook,
+    shell_complete=_complete_notebook,
 )
 @click.pass_context
 def cli(ctx: click.Context, show: bool, notebook: str | None) -> None:
@@ -169,11 +210,15 @@ def cli(ctx: click.Context, show: bool, notebook: str | None) -> None:
     Use -s to print the note to console instead.
     Use -n to specify a notebook for the default action.
     """
+    from nb.cli.utils import ensure_setup
+
     ensure_setup()
     ctx.ensure_object(dict)
     ctx.obj["show"] = show
     if ctx.invoked_subcommand is None:
         # Default action: open today's note
+        from nb.cli.notes import today
+
         ctx.invoke(today, notebook=notebook)
 
 
@@ -208,39 +253,10 @@ def help_cmd(ctx):
     webbrowser.open(url)
 
 
-# Register all command groups
-register_note_commands(cli)
-register_notebook_commands(cli)
-register_config_commands(cli)
-register_todo_commands(cli)
-register_search_commands(cli)
-register_link_commands(cli)
-register_note_link_commands(cli)
-register_graph_commands(cli)
-register_related_commands(cli)
-register_attachment_commands(cli)
-register_template_commands(cli)
-register_completion_commands(cli)
-register_stats_commands(cli)
-register_tags_commands(cli)
-register_web_commands(cli)
-register_record_commands(cli)
-register_transcribe_commands(cli)
-register_clip_commands(cli)
-register_export_commands(cli)
-register_inbox_commands(cli)
-register_git_commands(cli)
-register_team_commands(cli)
-register_share_commands(cli)
-register_ai_commands(cli)
-register_assistant_command(cli)
-register_daemon_commands(cli)
-register_mcp_commands(cli)
-register_quickcapture_commands(cli)
-
-
 def main() -> None:
     """Entry point for the CLI."""
+    from nb.cli.completion import handle_powershell_completion
+
     if not handle_powershell_completion(cli):
         cli()
 

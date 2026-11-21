@@ -9,7 +9,6 @@ from typing import Any
 from .models import (
     DEFAULT_NOTES_ROOT,
     ClipConfig,
-    EmbeddingsConfig,
     GitConfig,
     InboxConfig,
     KanbanBoardConfig,
@@ -23,7 +22,6 @@ from .models import (
     RecorderConfig,
     SearchConfig,
     SectionConfig,
-    TeamConfig,
     TodoConfig,
     TodoViewConfig,
 )
@@ -91,38 +89,12 @@ def _parse_notebooks(data: list[Any]) -> list[NotebookConfig]:
                     path=ext_path,
                     color=item.get("color"),
                     icon=item.get("icon"),
-                    template=item.get("template"),
                     sections=sections,
                     shared=item.get("shared", False),
                     subdir=item.get("subdir"),
                 )
             )
     return result
-
-
-def _parse_embeddings(data: dict[str, Any] | None) -> EmbeddingsConfig:
-    """Parse embeddings configuration.
-
-    API key is loaded from OPENAI_API_KEY environment variable when using OpenAI provider.
-    """
-    if data is None:
-        data = {}
-
-    provider = data.get("provider", "ollama")
-
-    # Get API key from environment variable (only needed for OpenAI)
-    api_key = None
-    if provider == "openai":
-        api_key = os.environ.get("OPENAI_API_KEY")
-
-    return EmbeddingsConfig(
-        provider=provider,
-        model=data.get("model", "nomic-embed-text"),
-        base_url=data.get("base_url"),
-        api_key=api_key,
-        chunk_size=data.get("chunk_size", 500),
-        chunking_method=data.get("chunking_method", "paragraphs"),
-    )
 
 
 def _parse_todo_views(data: list[dict[str, Any]]) -> list[TodoViewConfig]:
@@ -167,18 +139,12 @@ def _parse_kanban_boards(data: list[dict[str, Any]]) -> list[KanbanBoardConfig]:
 
 
 def _parse_search(data: dict[str, Any] | None) -> SearchConfig:
-    """Parse search configuration.
-
-    Serper API key is loaded from SERPER_API_KEY environment variable.
-    """
+    """Parse search configuration."""
     if data is None:
         data = {}
 
     return SearchConfig(
-        vector_weight=data.get("vector_weight", 0.7),
-        score_threshold=data.get("score_threshold", 0.2),
         recency_decay_days=data.get("recency_decay_days", 30),
-        serper_api_key=os.environ.get("SERPER_API_KEY"),
     )
 
 
@@ -323,42 +289,18 @@ def _parse_llm_models_config(data: dict[str, Any] | None) -> LLMModelConfig:
 def _parse_llm_config(data: dict[str, Any] | None) -> LLMConfig:
     """Parse LLM configuration.
 
-    API key is loaded from environment variable:
-    - ANTHROPIC_API_KEY for Anthropic provider
-    - OPENAI_API_KEY for OpenAI provider
+    API key is loaded from the ANTHROPIC_API_KEY environment variable.
     """
     if data is None:
         data = {}
 
-    provider = data.get("provider", "anthropic")
-
-    # Get API key from environment variable based on provider
-    if provider == "anthropic":
-        api_key = os.environ.get("ANTHROPIC_API_KEY")
-    elif provider == "openai":
-        api_key = os.environ.get("OPENAI_API_KEY")
-    else:
-        api_key = None
-
     return LLMConfig(
-        provider=provider,
         models=_parse_llm_models_config(data.get("models")),
-        api_key=api_key,
+        api_key=os.environ.get("ANTHROPIC_API_KEY"),
         base_url=data.get("base_url"),
-        max_tokens=data.get("max_tokens", 4096),
-        temperature=data.get("temperature", 0.7),
+        max_tokens=data.get("max_tokens", 16000),
+        temperature=data.get("temperature"),
         system_prompt=data.get("system_prompt"),
-    )
-
-
-def _parse_team_config(data: dict[str, Any] | None) -> TeamConfig:
-    """Parse team/identity configuration for shared notebooks."""
-    if data is None:
-        return TeamConfig()
-    return TeamConfig(
-        name=data.get("name"),
-        handle=data.get("handle"),
-        email=data.get("email"),
     )
 
 

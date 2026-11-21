@@ -30,7 +30,6 @@ from .models import (
     DEFAULT_NOTES_ROOT,
     ClipConfig,
     Config,
-    EmbeddingsConfig,
     GitConfig,
     InboxConfig,
     KanbanBoardConfig,
@@ -44,7 +43,6 @@ from .models import (
     RaindropConfig,
     RecorderConfig,
     SearchConfig,
-    TeamConfig,
     TodoConfig,
     TodoViewConfig,
 )
@@ -52,7 +50,6 @@ from .models import (
 # Re-export parsers
 from .parsers import (
     # Internal parser functions (exported for testing)
-    _parse_embeddings,
     _parse_inbox_config,
     _parse_llm_config,
     _parse_notebooks,
@@ -115,7 +112,6 @@ __all__ = [
     # Models
     "ClipConfig",
     "Config",
-    "EmbeddingsConfig",
     "GitConfig",
     "InboxConfig",
     "KanbanBoardConfig",
@@ -129,10 +125,8 @@ __all__ = [
     "RaindropConfig",
     "RecorderConfig",
     "SearchConfig",
-    "TeamConfig",
     "TodoConfig",
     "TodoViewConfig",
-    "_parse_embeddings",
     "_parse_inbox_config",
     "_parse_llm_config",
     "_parse_notebooks",

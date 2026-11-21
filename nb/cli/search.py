@@ -23,12 +23,6 @@ def register_search_commands(cli: click.Group) -> None:
 @click.command("search")
 @click.argument("query", required=False)
 @click.option("-i", "--interactive", is_flag=True, help="Launch interactive search TUI")
-@click.option(
-    "-s", "--semantic", is_flag=True, help="Use pure semantic search (no keyword)"
-)
-@click.option(
-    "-k", "--keyword", is_flag=True, help="Use pure keyword search (no semantic)"
-)
 @click.option("-t", "--tag", help="Filter by tag", shell_complete=complete_tag)
 @click.option(
     "--notebook", "-n", help="Filter by notebook", shell_complete=complete_notebook
@@ -57,13 +51,6 @@ def register_search_commands(cli: click.Group) -> None:
 )
 @click.option("--limit", default=20, help="Max results")
 @click.option(
-    "--threshold",
-    "-T",
-    default=None,
-    type=float,
-    help="Return results above this score (default from config.search.score_threshold)",
-)
-@click.option(
     "--files-only",
     "-l",
     is_flag=True,
@@ -72,8 +59,6 @@ def register_search_commands(cli: click.Group) -> None:
 def search_cmd(
     query: str | None,
     interactive: bool,
-    semantic: bool,
-    keyword: bool,
     tag: str | None,
     notebook: str | None,
     section: tuple[str, ...],
@@ -83,13 +68,13 @@ def search_cmd(
     until_date: str | None,
     recent: bool,
     limit: int,
-    threshold: float | None,
     files_only: bool,
 ) -> None:
-    """Search notes by keyword, semantic similarity, or both (hybrid).
+    """Full-text search over notes, ranked by relevance (BM25).
 
-    By default uses hybrid search (70% semantic, 30% keyword).
-    Use --semantic for pure semantic search, --keyword for pure keyword search.
+    All words must match; if nothing does, notes matching any word are shown.
+    Use "quoted phrases" for exact phrases and a trailing * for prefixes (meet*).
+    For exact strings or regexes, use `nb grep`.
     Use --interactive for an interactive TUI with live filtering.
 
     \b
@@ -104,7 +89,8 @@ def search_cmd(
         nb search "machine learning"
         nb search -i                              # Interactive TUI
         nb search -i "project ideas"              # TUI with initial query
-        nb search -s "project ideas" --recent
+        nb search "project ideas" --recent
+        nb search '"design review"' -n work      # Exact phrase
         nb search "TODO" --when "last 2 weeks"
         nb search "meeting notes" --since "last monday"
 
@@ -113,19 +99,10 @@ def search_cmd(
     if interactive:
         from nb.tui.search import run_interactive_search
 
-        # Determine search type for TUI
-        if semantic:
-            search_type = "vector"
-        elif keyword:
-            search_type = "keyword"
-        else:
-            search_type = "hybrid"
-
         run_interactive_search(
             initial_query=query or "",
             initial_notebook=notebook,
             initial_tag=tag,
-            search_type=search_type,
         )
         return
 
@@ -138,17 +115,6 @@ def search_cmd(
 
     from nb.index.search import get_search
     from nb.utils.dates import parse_date_range, parse_fuzzy_date
-
-    # Determine search type
-    if semantic and keyword:
-        console.print("[red]Cannot use both --semantic and --keyword[/red]")
-        raise SystemExit(1)
-    elif semantic:
-        search_type = "vector"
-    elif keyword:
-        search_type = "keyword"
-    else:
-        search_type = "hybrid"
 
     # Build filters
     filters: dict[str, str | dict[str, str]] = {}
@@ -194,32 +160,20 @@ def search_cmd(
         with spinner("Searching"):
             results = search.search(
                 query,
-                search_type=search_type,
                 k=limit,
                 filters=filters if filters else None,
                 date_start=date_start,
                 date_end=date_end,
                 recency_boost=recency_boost,
-                score_threshold=threshold,
             )
     except Exception as e:
-        error_msg = str(e).lower()
         console.print(f"[red]Search failed:[/red] {e}")
-        if "empty" in error_msg or "no documents" in error_msg:
-            console.print(
-                "[dim]Hint: Run 'nb index --embeddings' to build the search index.[/dim]"
-            )
-        elif "connection" in error_msg or "ollama" in error_msg:
-            console.print(
-                "[dim]Hint: Make sure Ollama is running for embedding generation.[/dim]"
-            )
-        else:
-            console.print(
-                "[dim]Hint: Run 'nb index --embeddings' to rebuild the search index.[/dim]"
-            )
+        console.print(
+            "[dim]Hint: Run 'nb index --force' to rebuild the search index.[/dim]"
+        )
         raise SystemExit(1) from None
 
-    # Apply section filters (post-filtering since sections aren't in vector index)
+    # Apply section filters (post-filtering)
     if section or exclude_section:
         from nb.core.note_parser import get_sections_for_path
 
@@ -434,18 +388,6 @@ def grep_cmd(
 @click.command("index")
 @click.option("--force", "-f", is_flag=True, help="Force reindex all files")
 @click.option("--rebuild", is_flag=True, help="Drop and recreate the database")
-@click.option("--embeddings", "-e", is_flag=True, help="Rebuild search embeddings")
-@click.option(
-    "--vectors-only",
-    "-v",
-    is_flag=True,
-    help="Only rebuild vectors (skip file indexing)",
-)
-@click.option(
-    "--reset-vectors",
-    is_flag=True,
-    help="Delete vector index before rebuilding (use when changing embedding provider/model)",
-)
 @click.option(
     "--notebook",
     "-n",
@@ -455,9 +397,6 @@ def grep_cmd(
 def index_cmd(
     force: bool,
     rebuild: bool,
-    embeddings: bool,
-    vectors_only: bool,
-    reset_vectors: bool,
     notebook: str | None,
 ) -> None:
     """Rebuild the notes and todos index.
@@ -471,79 +410,16 @@ def index_cmd(
       nb index --force       # Reindex all files
       nb index -n daily      # Only reindex the 'daily' notebook
       nb index --rebuild     # Drop database and reindex (fixes schema issues)
-      nb index --embeddings  # Rebuild semantic search vectors
-      nb index --vectors-only  # Rebuild only vectors (e.g., after changing embedding model)
-      nb index --reset-vectors --vectors-only  # Clear and rebuild vectors (after changing provider)
     """
     from nb.cli.utils import progress_bar, spinner
     from nb.index.scanner import (
         count_files_to_index,
         count_linked_notes,
-        count_notes_for_search_rebuild,
         index_all_notes,
         remove_deleted_notes,
         scan_linked_notes,
     )
     from nb.index.todos_repo import get_todo_stats
-
-    # Handle --reset-vectors: clear vector index before rebuilding
-    if reset_vectors:
-        if rebuild:
-            console.print("[red]Cannot use --reset-vectors with --rebuild[/red]")
-            console.print("[dim]Hint: --rebuild already clears the vector index.[/dim]")
-            raise SystemExit(1)
-        if not vectors_only and not embeddings:
-            console.print(
-                "[red]--reset-vectors requires --vectors-only or --embeddings[/red]"
-            )
-            console.print(
-                "[dim]Hint: Use --reset-vectors --vectors-only to clear and rebuild vectors.[/dim]"
-            )
-            raise SystemExit(1)
-
-        import shutil
-
-        from nb.config import get_config
-        from nb.index.search import reset_search
-
-        config = get_config()
-        vectors_path = config.vectors_path
-        if vectors_path.exists():
-            reset_search()  # Close any open connections first
-            shutil.rmtree(vectors_path)
-            console.print("[dim]Cleared vector index.[/dim]")
-
-    # Handle --vectors-only: skip file indexing, just rebuild vectors
-    if vectors_only:
-        if rebuild:
-            console.print("[red]Cannot use --vectors-only with --rebuild[/red]")
-            console.print(
-                "[dim]Hint: Use --embeddings instead to rebuild both database and vectors.[/dim]"
-            )
-            raise SystemExit(1)
-
-        search_total = count_notes_for_search_rebuild(notebook=notebook)
-        if search_total > 0:
-            from nb.index.scanner import rebuild_search_index
-
-            try:
-                with progress_bar("Rebuilding vectors", total=search_total) as advance:
-                    search_count = rebuild_search_index(
-                        notebook=notebook,
-                        on_progress=advance,
-                    )
-                console.print(
-                    f"[green]Rebuilt vectors for {search_count} notes.[/green]"
-                )
-            except Exception as e:
-                console.print(f"[red]Error rebuilding vectors:[/red] {e}")
-                raise SystemExit(1) from None
-        else:
-            console.print("[dim]No notes to rebuild vectors for.[/dim]")
-            console.print(
-                "[dim]Hint: Run 'nb index' first to index notes to the database.[/dim]"
-            )
-        return
 
     if rebuild:
         if notebook:
@@ -563,7 +439,6 @@ def index_cmd(
     # Track what we did for the summary
     indexed_notes = 0
     indexed_linked = 0
-    search_synced = 0
     removed_count = 0
 
     # Count and index changed notes
@@ -587,32 +462,6 @@ def index_cmd(
                 on_progress=advance,
             )
 
-    if embeddings:
-        # Rebuild semantic search vectors
-        search_total = count_notes_for_search_rebuild(notebook=notebook)
-        if search_total > 0:
-            from nb.index.scanner import rebuild_search_index
-
-            try:
-                with progress_bar("Building embeddings", total=search_total) as advance:
-                    search_synced = rebuild_search_index(
-                        notebook=notebook,
-                        on_progress=advance,
-                    )
-            except Exception as e:
-                console.print(f"[red]Error building embeddings:[/red] {e}")
-                raise SystemExit(1) from None
-    else:
-        # Sync any notes missing from VectorDB (lightweight operation)
-        from nb.index.scanner import sync_search_index
-
-        try:
-            with spinner("Syncing search index"):
-                search_synced = sync_search_index(notebook=notebook)
-        except Exception as e:
-            console.print(f"[red]Error syncing search index:[/red] {e}")
-            raise SystemExit(1) from None
-
     # Clean up notes and todos for files that no longer exist
     removed_count = remove_deleted_notes(notebook=notebook)
 
@@ -625,12 +474,6 @@ def index_cmd(
 
     if indexed_linked > 0:
         console.print(f"[dim]Linked notes: {indexed_linked} scanned[/dim]")
-
-    if search_synced > 0:
-        if embeddings:
-            console.print(f"[dim]Search: {search_synced} embeddings built[/dim]")
-        else:
-            console.print(f"[dim]Search: {search_synced} notes synced[/dim]")
 
     if removed_count > 0:
         console.print(f"[dim]Cleanup: {removed_count} deleted notes removed[/dim]")
@@ -657,9 +500,7 @@ def index_cmd(
 @click.option(
     "--by-date", is_flag=True, help="Sort by note date instead of modification time"
 )
-@click.option(
-    "--limit", "-l", default=10, help="Limit number of notes (default: 10)"
-)
+@click.option("--limit", "-l", default=10, help="Limit number of notes (default: 10)")
 @click.option(
     "--continuous",
     "--auto",

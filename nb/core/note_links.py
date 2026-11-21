@@ -190,7 +190,6 @@ def resolve_link_target(
 
     Handles:
     - Relative paths: `../other.md` or `./sibling.md`
-    - Aliases: `[[myalias]]` via get_note_by_alias()
     - Partial names: `[[project]]` -> `projects/project.md`
     - Date references: `[[2025-11-28]]` -> daily note path
 
@@ -221,13 +220,6 @@ def resolve_link_target(
             if with_md.exists():
                 return with_md
         return None
-
-    # Try alias resolution
-    from nb.core.aliases import get_note_by_alias
-
-    alias_result = get_note_by_alias(target)
-    if alias_result and alias_result.exists():
-        return alias_result
 
     # Try direct path (with and without .md)
     direct = notes_root / target

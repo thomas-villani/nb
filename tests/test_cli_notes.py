@@ -143,63 +143,6 @@ class TestHistoryCommand:
         assert result.exit_code == 0
 
 
-class TestAliasCommands:
-    """Tests for alias-related commands."""
-
-    def test_alias_create(self, cli_runner: CliRunner, mock_cli_config: Config):
-        """Test creating a note alias."""
-        # Create a note to alias
-        note_path = mock_cli_config.notes_root / "projects" / "important.md"
-        note_path.write_text("# Important\n")
-
-        result = cli_runner.invoke(cli, ["alias", "imp", "projects/important"])
-        assert result.exit_code == 0
-        assert "Alias created" in result.output
-
-    def test_alias_list(self, cli_runner: CliRunner, mock_cli_config: Config):
-        """Test listing aliases."""
-        # Create a note and alias
-        note_path = mock_cli_config.notes_root / "projects" / "readme.md"
-        note_path.write_text("# Readme\n")
-        cli_runner.invoke(cli, ["alias", "rdme", "projects/readme"])
-
-        result = cli_runner.invoke(cli, ["aliases"])
-        assert result.exit_code == 0
-        assert "rdme" in result.output
-
-    def test_aliases_empty(self, cli_runner: CliRunner, mock_cli_config: Config):
-        """Test listing aliases when none exist."""
-        result = cli_runner.invoke(cli, ["aliases"])
-        assert result.exit_code == 0
-        assert "No aliases" in result.output
-
-    def test_unalias(self, cli_runner: CliRunner, mock_cli_config: Config):
-        """Test removing an alias."""
-        # Create a note and alias
-        note_path = mock_cli_config.notes_root / "projects" / "temp.md"
-        note_path.write_text("# Temp\n")
-        cli_runner.invoke(cli, ["alias", "tmp", "projects/temp"])
-
-        result = cli_runner.invoke(cli, ["unalias", "tmp"])
-        assert result.exit_code == 0
-        assert "removed" in result.output.lower()
-
-    def test_unalias_not_found(self, cli_runner: CliRunner, mock_cli_config: Config):
-        """Test removing non-existent alias."""
-        result = cli_runner.invoke(cli, ["unalias", "nonexistent"])
-        assert "not found" in result.output.lower()
-
-    def test_open_by_alias(self, cli_runner: CliRunner, mock_cli_config: Config):
-        """Test opening a note by its alias."""
-        # Create and alias a note
-        note_path = mock_cli_config.notes_root / "projects" / "aliased.md"
-        note_path.write_text("# Aliased Note\n")
-        cli_runner.invoke(cli, ["alias", "ali", "projects/aliased"])
-
-        result = cli_runner.invoke(cli, ["-s", "open", "ali"])
-        assert result.exit_code == 0
-
-
 class TestDeleteCommand:
     """Tests for 'nb delete' command."""
 
@@ -274,35 +217,6 @@ class TestListCommand:
 
 class TestNewCommand:
     """Additional tests for 'nb new' command."""
-
-    def test_new_with_template(self, cli_runner: CliRunner, mock_cli_config: Config):
-        """Test creating note with template."""
-        # Create a template
-        template_dir = mock_cli_config.notes_root / ".nb" / "templates"
-        template_dir.mkdir(parents=True, exist_ok=True)
-        (template_dir / "meeting.md").write_text(
-            "# Meeting Notes\n\n## Attendees\n\n## Topics\n"
-        )
-
-        result = cli_runner.invoke(
-            cli, ["new", "standup", "-n", "projects", "-T", "meeting"]
-        )
-        assert result.exit_code == 0
-
-        # Verify template was applied
-        note_path = mock_cli_config.notes_root / "projects" / "standup.md"
-        content = note_path.read_text()
-        assert "Attendees" in content
-
-    def test_new_template_not_found(
-        self, cli_runner: CliRunner, mock_cli_config: Config
-    ):
-        """Test creating note with non-existent template."""
-        result = cli_runner.invoke(
-            cli, ["new", "test", "-n", "projects", "-T", "nonexistent"]
-        )
-        assert result.exit_code == 1
-        assert "not found" in result.output.lower()
 
     def test_new_already_exists(self, cli_runner: CliRunner, mock_cli_config: Config):
         """Test creating note that already exists."""

@@ -408,7 +408,6 @@ def resolve_note_for_todo_filter(
         Either or both may be None if not found/specified.
 
     """
-    from nb.core.aliases import get_note_by_alias
     from nb.core.links import (
         get_linked_file,
         get_linked_note,
@@ -425,15 +424,6 @@ def resolve_note_for_todo_filter(
 
     # Strip @ prefix if present
     check_ref = note_ref[1:] if note_ref.startswith("@") else note_ref
-
-    # Check if it matches a note alias (from nb alias command)
-    alias_path = get_note_by_alias(check_ref)
-    if alias_path and alias_path.exists():
-        try:
-            rel_path = alias_path.relative_to(config.notes_root)
-            return (normalize_path(rel_path), section_pattern)
-        except ValueError:
-            return (normalize_path(alias_path), section_pattern)
 
     # If notebook specified, check for linked note in that notebook first
     if notebook:
@@ -697,7 +687,6 @@ def resolve_note_ref(
     """Unified note resolution handling all cases.
 
     Resolves a note reference to an absolute path, handling:
-    - Note aliases (created with 'nb alias')
     - Linked note aliases (from 'nb link')
     - notebook/note format parsing
     - Date-based notebooks (e.g., "friday" -> daily note for Friday)
@@ -706,7 +695,6 @@ def resolve_note_ref(
 
     Args:
         note_ref: The note reference. Can be:
-            - A note alias (e.g., "myalias")
             - A linked note alias (e.g., "nbtodo")
             - A notebook/note format (e.g., "daily/friday")
             - A date string for date-based notebooks (e.g., "friday", "nov 26")
@@ -723,7 +711,6 @@ def resolve_note_ref(
     Returns:
         Absolute path to the note, or None if not found.
     """
-    from nb.core.aliases import get_note_by_alias
     from nb.core.links import get_linked_note_in_notebook
     from nb.core.notebooks import (
         ensure_notebook_note,
@@ -739,12 +726,6 @@ def resolve_note_ref(
         parts = note_ref.split("/", 1)
         notebook = parts[0]
         note_ref = parts[1]
-
-    # Check if note_ref is a note alias (only if no notebook specified)
-    if not notebook:
-        alias_path = get_note_by_alias(note_ref)
-        if alias_path and alias_path.exists():
-            return alias_path
 
     # Resolve notebook with fuzzy matching if specified
     if notebook:

@@ -23,12 +23,16 @@ uv sync --dev        # Include dev tools (pytest, ruff, black, mypy)
 .venv/Scripts/nb.exe --help
 ```
 
+> **In progress:** `nb` is being simplified (branch `simplify`); see `docs/simplification.md`
+> for the target design and the staged plan. Stage 1 (cuts, FTS-only search, lazy CLI
+> loading) is done; later stages change the notebook model, dailies and todos.
+
 ## Architecture
 
 ```
 nb/cli/         CLI commands (Click framework)
 nb/core/        Business logic (note/todo operations)
-nb/index/       SQLite database, file scanning, hybrid search
+nb/index/       SQLite database, file scanning, FTS5 full-text search
 nb/tui/         Interactive terminal UI (Rich)
 nb/quickcapture/ Windows global-hotkey quick-capture tray app
 nb/utils/       Date parsing, markdown, hashing utilities
@@ -54,7 +58,15 @@ nb/config.py    Configuration management
     any new daily-note code going through them rather than rebuilding the path, or weekly
     mode silently reverts to per-day files for that command. Appends must use
     `append_to_daily_note`: a weekly file's last line is not necessarily today's section.
-- **Hybrid search**: 70% semantic (vector embeddings) + 30% keyword (FTS5)
+- **Search**: lexical only. `notes_fts` is an external-content FTS5 table over
+  `notes(title, content)` kept in sync by triggers (schema v21), so anything written to
+  `notes` is searchable. BM25 ranking, title weighted 5x. The triggers rely on
+  `PRAGMA recursive_triggers = ON` (set in `Database.connect`) so `INSERT OR REPLACE`
+  removes the old FTS row; don't drop it. `nb grep` is the exact/regex counterpart.
+- **Lazy CLI loading**: `LAZY_COMMANDS` in `nb/cli/__init__.py` maps each command to the
+  module that registers it, so a command imports only its own module. When adding a
+  command, add it to the table; `tests/test_cli_lazy.py` fails otherwise, and also fails
+  if heavy modules (httpx, all2md, rich.markdown, recorder, AI) load at startup.
 - **Notebook sections**: Subfolder-based organization within notebooks (see below)
 - **Linked notes**: External files/directories indexed alongside notes (see below)
 
@@ -70,9 +82,7 @@ API keys are **never stored in config.yaml** (which may be committed to VCS). Th
 **Supported API keys**:
 | Environment Variable | Service | Used By |
 |---------------------|---------|---------|
-| `ANTHROPIC_API_KEY` | LLM (Claude) | AI commands (`nb ask`, `nb assistant`, etc.) when `llm.provider: anthropic` |
-| `OPENAI_API_KEY` | LLM / Embeddings | AI commands when `llm.provider: openai`, or embeddings when `embeddings.provider: openai` |
-| `SERPER_API_KEY` | Web Search | `nb research` command |
+| `ANTHROPIC_API_KEY` | LLM (Claude, the only provider) | `nb summarize` / `nb tldr`, meeting notes after `nb record`, inbox summaries |
 | `DEEPGRAM_API_KEY` | Transcription | `nb transcribe` command |
 | `RAINDROP_API_KEY` | Inbox | `nb inbox` command |
 
@@ -80,7 +90,6 @@ API keys are **never stored in config.yaml** (which may be committed to VCS). Th
 ```
 ANTHROPIC_API_KEY=sk-ant-...
 DEEPGRAM_API_KEY=...
-SERPER_API_KEY=...
 ```
 
 **Useful commands**:
@@ -98,11 +107,8 @@ SERPER_API_KEY=...
 # Contract tests (requires API keys in .env)
 .venv/Scripts/python.exe -m pytest -m contract
 
-# Vector/embeddings tests (requires OPENAI_API_KEY)
-.venv/Scripts/python.exe -m pytest -m vectorized
-
-# Exclude slow tests
-.venv/Scripts/python.exe -m pytest -m "not contract and not vectorized"
+# Exclude contract tests
+.venv/Scripts/python.exe -m pytest -m "not contract"
 
 # Run specific test file
 .venv/Scripts/python.exe -m pytest tests/test_cli.py -v
@@ -113,8 +119,7 @@ SERPER_API_KEY=...
 | Marker | Description | API Keys Required |
 |--------|-------------|-------------------|
 | (none) | Fast unit/integration tests | None |
-| `contract` | Tests against real APIs | ANTHROPIC_API_KEY, OPENAI_API_KEY, SERPER_API_KEY |
-| `vectorized` | Tests with real embeddings | OPENAI_API_KEY |
+| `contract` | Tests against real APIs | ANTHROPIC_API_KEY |
 | `slow` | Long-running tests | Varies |
 
 ### Key Fixtures (`tests/conftest.py`)
@@ -122,16 +127,15 @@ SERPER_API_KEY=...
 - `temp_notes_root` - Creates temp directory with `.nb` folder
 - `temp_config` - Config with 3 test notebooks (daily, projects, work)
 - `mock_config` - Patches `get_config()` to return temp config
-- `mock_cli_config` - Like mock_config but with vector indexing disabled (faster)
+- `mock_cli_config` - Like mock_config, patched into the CLI modules
 - `create_note` - Factory for creating test notes
 - `indexed_note` - Factory that creates AND indexes a note
 - `fixed_today` - Fixes `date.today()` to 2025-11-28 for deterministic tests
-- `vectorized_config` - Config with vector indexing enabled (for contract tests)
 
 ### Skip Decorators
 
 ```python
-from conftest import requires_anthropic_key, requires_openai_key, requires_serper_key
+from conftest import requires_anthropic_key
 
 @pytest.mark.contract
 @requires_anthropic_key
@@ -145,8 +149,6 @@ def test_real_llm_call():
 API response parsing is tested against real captured responses in `tests/fixtures/`:
 - `anthropic_response.json` - Standard Claude response
 - `anthropic_tool_response.json` - Tool-calling response
-- `openai_response.json` - Standard GPT response
-- `serper_web_response.json` - Web search results
 
 ## Inbox (Raindrop.io Integration)
 
@@ -300,73 +302,6 @@ nb link include-todos <alias>
 - `recursive`: For directories, scan subdirectories (default: `true`)
 - `todo_exclude`: Hide todos from `nb todo` (default: `false`)
 - `sync`: Sync todo completions back to source (default: `true`)
-
-## Multiplayer Notebooks (Shared notebooks + todo ownership)
-
-Share *some* notebooks with teammates over git without sharing your whole notes tree, and track
-who owns which todos. Roadmap item M5.
-
-**The model**: a *shared notebook* is an external notebook (`path:` outside `notes_root`) whose
-content lives inside a standalone git repo with a remote. `notes_root` stays private (need not be
-git). Config (`.nb/config.yaml`) is gitignored and per-machine, so each teammate registers shared
-notebooks independently. All git operations reuse `nb/core/git.py` parameterized by the repo
-*root* (derived via `find_repo_root`, which walks up to the enclosing `.git` — important when a
-notebook points at a `subdir` of a larger repo).
-
-Core: `nb/core/share.py` and `nb/core/team.py`. CLI: `nb/cli/share.py` and `nb/cli/team.py`.
-
-### Identity
-
-```bash
-nb team set --name "Thomas Villani" --handle thomas   # stored per-machine, never shared
-nb team whoami                                         # resolved identity (+ source)
-```
-
-Blank fields fall back to git `user.name` / `user.email`; `handle` is derived from name/email if
-unset (`nb/core/team.py::get_identity`). The handle powers `nb todo --mine`.
-
-### Todo ownership
-
-Assign a todo with `@owner(handle)` (alias `@for(handle)`) — parsed like `@due`/`@priority`:
-
-```
-- [ ] Ship the API @owner(federico) @due(friday) #backend
-```
-
-```bash
-nb todo --owner federico    # todos owned by federico
-nb todo --mine              # todos owned by you (your configured handle)
-```
-
-Stored in the `todos.owner` column (DB schema v20). Ownership matches on the `@owner()` token in
-todo *content*, so it is stable across machines without needing stable todo IDs.
-
-### Shared notebook commands
-
-```bash
-nb share init projectx --remote git@github.com:team/projectx.git  # promote an internal notebook
-nb share add <url> projectx                       # teammate clones into .nb/shared/projectx
-nb share add ~/repos/code projnotes --subdir docs # hang notes off an existing repo subdir
-nb share list                                     # shared notebooks + ahead/behind/dirty
-nb share status [notebook]                         # git status per shared notebook
-nb share sync [notebook]                           # commit local edits, pull+push, then re-index
-```
-
-`nb share sync` commits working-tree changes first (shared notebooks are edited directly), then
-pulls/pushes, then re-indexes that notebook (`remove_deleted_notes` + `index_all_notes(force=True)`).
-Merge conflicts are isolated per-notebook (one failure does not abort the others); on conflict it
-prints manual-resolution steps.
-
-### Data model additions
-
-- `NotebookConfig.shared: bool` — marks a multiplayer notebook.
-- `NotebookConfig.subdir: str | None` — content dir relative to the repo root (the repo root may be
-  an ancestor of `path`).
-- `TeamConfig(name, handle, email)` — per-machine identity (`config.team`).
-- `Todo.owner: str | None` — assignee handle.
-
-**Deferred** (not yet built): `@mention`→auto-todo, `nb share blame`, section-level conflict-aware
-merge, and `nb share digest`.
 
 ## Audio Recording (`nb record`)
 

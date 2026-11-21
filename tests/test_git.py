@@ -10,7 +10,7 @@ from click.testing import CliRunner
 from nb import config as config_module
 from nb.cli import cli
 from nb.cli import utils as cli_utils_module
-from nb.config import Config, EmbeddingsConfig, GitConfig, NotebookConfig
+from nb.config import Config, GitConfig, NotebookConfig
 from nb.index.db import reset_db
 from nb.index.search import reset_search
 
@@ -34,7 +34,6 @@ def git_config(tmp_path: Path):
             NotebookConfig(name="daily", date_based=True),
             NotebookConfig(name="projects", date_based=False),
         ],
-        embeddings=EmbeddingsConfig(),
         git=GitConfig(enabled=True, auto_commit=True),
     )
 
@@ -78,7 +77,6 @@ def git_disabled_config(tmp_path: Path):
         notes_root=notes_root,
         editor="echo",
         notebooks=[NotebookConfig(name="projects", date_based=False)],
-        embeddings=EmbeddingsConfig(),
         git=GitConfig(enabled=False),
     )
 

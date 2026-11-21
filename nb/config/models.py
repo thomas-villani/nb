@@ -32,7 +32,6 @@ class NotebookConfig:
     path: Path | None = None  # External path (None = inside notes_root)
     color: str | None = None  # Display color (e.g., "blue", "green", "#ff5500")
     icon: str | None = None  # Display icon/emoji (e.g., "📝", "🔧")
-    template: str | None = None  # Default template name for new notes
     sections: list[SectionConfig] = field(default_factory=list)  # Per-section settings
     shared: bool = False  # If True, this is a multiplayer notebook synced over git
     subdir: str | None = None  # For shared notebooks: content dir relative to repo root
@@ -89,31 +88,10 @@ class LinkedNoteConfig:
 
 
 @dataclass
-class EmbeddingsConfig:
-    """Configuration for embedding generation (localvectordb).
-
-    API key is loaded from OPENAI_API_KEY environment variable when using OpenAI provider.
-    """
-
-    provider: str = "ollama"  # "ollama" or "openai"
-    model: str = "nomic-embed-text"
-    base_url: str | None = None  # For custom Ollama endpoint
-    api_key: str | None = None  # Loaded from OPENAI_API_KEY env var (not config)
-    chunk_size: int = 500  # Max tokens per chunk
-    chunking_method: str = "paragraphs"  # sentences, tokens, paragraphs, sections
-
-
-@dataclass
 class SearchConfig:
-    """Configuration for search behavior.
+    """Configuration for search behavior."""
 
-    Serper API key is loaded from SERPER_API_KEY environment variable.
-    """
-
-    vector_weight: float = 0.7  # Hybrid search: 0=keyword only, 1=vector only
-    score_threshold: float = 0.2  # Minimum score to show results
     recency_decay_days: int = 30  # Half-life for recency boost
-    serper_api_key: str | None = None  # Loaded from SERPER_API_KEY env var (not config)
 
 
 @dataclass
@@ -235,21 +213,6 @@ class GitConfig:
 
 
 @dataclass
-class TeamConfig:
-    """Identity for multiplayer/shared notebooks.
-
-    Used to attribute todos (`@owner(handle)`) and resolve `nb todo --mine`.
-    Stored per-machine in the gitignored .nb/config.yaml — never shared.
-    Blank fields fall back to git user.name / user.email at resolution time
-    (see nb/core/team.py::get_identity).
-    """
-
-    name: str | None = None  # Display name (e.g. "Thomas Villani")
-    handle: str | None = None  # Short handle used in @owner() (e.g. "thomas")
-    email: str | None = None  # Email, for attribution
-
-
-@dataclass
 class LLMModelConfig:
     """Configuration for LLM model selection per use case."""
 
@@ -259,19 +222,18 @@ class LLMModelConfig:
 
 @dataclass
 class LLMConfig:
-    """Configuration for LLM integration.
+    """Configuration for LLM integration (Anthropic Claude, via direct REST calls).
 
-    Supports Anthropic (Claude) and OpenAI APIs via direct REST calls.
-    API key is loaded from ANTHROPIC_API_KEY or OPENAI_API_KEY environment variable
-    (based on provider setting).
+    API key is loaded from the ANTHROPIC_API_KEY environment variable.
     """
 
-    provider: str = "anthropic"  # anthropic, openai
     models: LLMModelConfig = field(default_factory=LLMModelConfig)
     api_key: str | None = None  # Loaded from env var (not config)
     base_url: str | None = None  # Custom API endpoint (e.g., for proxies)
-    max_tokens: int = 4096  # Max tokens in response
-    temperature: float = 0.7  # Sampling temperature
+    max_tokens: int = 16000  # Ceiling on response tokens (thinking counts toward it)
+    temperature: float | None = (
+        None  # Unset by default: current Claude models reject custom sampling
+    )
     system_prompt: str | None = None  # Global system prompt for all AI commands
 
 
@@ -384,7 +346,6 @@ class Config:
     )
     todo_views: list[TodoViewConfig] = field(default_factory=list)
     kanban_boards: list[KanbanBoardConfig] = field(default_factory=list)
-    embeddings: EmbeddingsConfig = field(default_factory=EmbeddingsConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
     todo: TodoConfig = field(default_factory=TodoConfig)
     recorder: RecorderConfig = field(default_factory=RecorderConfig)
@@ -393,7 +354,6 @@ class Config:
     git: GitConfig = field(default_factory=GitConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
     mcp: McpConfig = field(default_factory=McpConfig)
-    team: TeamConfig = field(default_factory=TeamConfig)
     date_format: str = "%Y-%m-%d"
     time_format: str = "%H:%M"
     daily_title_format: str = "%A, %B %d, %Y"  # e.g., "Friday, November 28, 2025"
@@ -478,16 +438,6 @@ class Config:
         """Return path to config file."""
         return self.nb_dir / "config.yaml"
 
-    @property
-    def vectors_path(self) -> Path:
-        """Return path to localvectordb vectors directory."""
-        return self.nb_dir / "vectors"
-
-    @property
-    def attachments_path(self) -> Path:
-        """Return path to attachments directory."""
-        return self.nb_dir / "attachments"
-
 
 # Default configuration values
 DEFAULT_NOTES_ROOT = Path.home() / "notes"
@@ -530,19 +480,10 @@ notebooks:
   #   path: ~/Documents/Obsidian/vault
   #   date_based: false
 
-# Embedding configuration for semantic search
-embeddings:
-  provider: ollama    # "ollama" or "openai"
-  model: nomic-embed-text
-  chunk_size: 500     # Max tokens per chunk (smaller = more precise search)
-  chunking_method: paragraphs  # sentences, tokens, paragraphs, sections
-  # base_url: http://localhost:11434  # Optional: custom Ollama endpoint
-  # api_key: null  # Required for OpenAI
-
 # Search behavior
 search:
-  vector_weight: 0.7      # Hybrid search balance (0=keyword only, 1=vector only)
-  score_threshold: 0.2    # Minimum score to show results
+# Search behavior
+search:
   recency_decay_days: 30  # Half-life in days for recency boost
 
 # Todo behavior

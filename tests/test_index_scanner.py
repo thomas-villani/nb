@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from nb.index import scanner as scanner_module
 from nb.index.db import get_db, reset_db
 from nb.index.scanner import (
     get_file_hash,
@@ -24,12 +23,9 @@ def db_fixture(mock_config):
     """Set up database for scanner tests."""
     # Reset the global db instance
     reset_db()
-    scanner_module.ENABLE_VECTOR_INDEXING = False  # Disable vector indexing for tests
 
     yield mock_config
 
-    # Cleanup - IMPORTANT: restore ENABLE_VECTOR_INDEXING to avoid affecting other tests/processes
-    scanner_module.ENABLE_VECTOR_INDEXING = True
     reset_search()  # Must reset before config to avoid stale references
     reset_db()
 
@@ -120,7 +116,7 @@ class TestNeedsReindex:
         note_path = create_note("projects", "test.md", "# Test\n")
 
         # Index the note
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         # Should not need reindexing
         assert needs_reindex(note_path, notes_root) is False
@@ -131,7 +127,7 @@ class TestNeedsReindex:
         note_path = create_note("projects", "test.md", "# Test\n")
 
         # Index the note
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         # Modify the file
         note_path.write_text("# Modified\n")
@@ -160,7 +156,7 @@ Some content here.
 """
         note_path = create_note("projects", "test.md", content)
 
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         db = get_db()
         # Use path relative to notes_root (may use OS-specific separators)
@@ -189,7 +185,7 @@ Some text with #inline_tag that should NOT be indexed.
 """
         note_path = create_note("projects", "test.md", content)
 
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         db = get_db()
         rel_path = normalize_path(note_path.relative_to(notes_root))
@@ -212,7 +208,7 @@ See [[other-note]] and [[path/to/note|Display]].
 """
         note_path = create_note("projects", "test.md", content)
 
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         db = get_db()
         rel_path = normalize_path(note_path.relative_to(notes_root))
@@ -236,7 +232,7 @@ See [[other-note]] and [[path/to/note|Display]].
 """
         note_path = create_note("projects", "test.md", content)
 
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         db = get_db()
         todos = db.fetchall("SELECT * FROM todos")
@@ -250,11 +246,11 @@ See [[other-note]] and [[path/to/note|Display]].
         note_path = create_note("projects", "test.md", content)
 
         # First index
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         # Modify and reindex
         note_path.write_text("# New Title\n")
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         db = get_db()
         rel_path = normalize_path(note_path.relative_to(notes_root))
@@ -273,7 +269,7 @@ class TestIndexAllNotes:
         create_note("projects", "note2.md", "# Note 2\n")
         create_note("work", "task.md", "# Task\n")
 
-        count = index_all_notes(notes_root, index_vectors=False)
+        count = index_all_notes(notes_root)
 
         assert count == 3
 
@@ -288,11 +284,11 @@ class TestIndexAllNotes:
         create_note("projects", "note2.md", "# Note 2\n")
 
         # First index
-        count1 = index_all_notes(notes_root, index_vectors=False)
+        count1 = index_all_notes(notes_root)
         assert count1 == 2
 
         # Second index should skip unchanged
-        count2 = index_all_notes(notes_root, index_vectors=False)
+        count2 = index_all_notes(notes_root)
         assert count2 == 0
 
     def test_force_reindex(self, db_fixture, create_note):
@@ -302,10 +298,10 @@ class TestIndexAllNotes:
         create_note("projects", "note2.md", "# Note 2\n")
 
         # First index
-        index_all_notes(notes_root, index_vectors=False)
+        index_all_notes(notes_root)
 
         # Force reindex
-        count = index_all_notes(notes_root, force=True, index_vectors=False)
+        count = index_all_notes(notes_root, force=True)
         assert count == 2
 
 
@@ -358,7 +354,7 @@ class TestRemoveDeletedNotes:
         note2 = create_note("projects", "note2.md", "# Note 2\n")
 
         # Index both
-        index_all_notes(notes_root, index_vectors=False)
+        index_all_notes(notes_root)
 
         db = get_db()
         assert len(db.fetchall("SELECT * FROM notes")) == 2
@@ -381,7 +377,7 @@ class TestRemoveDeletedNotes:
         create_note("projects", "note1.md", "# Note 1\n")
         create_note("projects", "note2.md", "# Note 2\n")
 
-        index_all_notes(notes_root, index_vectors=False)
+        index_all_notes(notes_root)
 
         removed = remove_deleted_notes(notes_root)
 
@@ -395,7 +391,7 @@ class TestRemoveDeletedNotes:
         create_note("projects", "note2.md", "# Note 2\n- [ ] Todo from note2\n")
 
         # Index both
-        index_all_notes(notes_root, index_vectors=False)
+        index_all_notes(notes_root)
 
         db = get_db()
         assert len(db.fetchall("SELECT * FROM notes")) == 2
@@ -424,7 +420,7 @@ class TestRemoveDeletedNotes:
         note2 = create_note("work", "note2.md", "# Note 2\n- [ ] Work todo\n")
 
         # Index both
-        index_all_notes(notes_root, index_vectors=False)
+        index_all_notes(notes_root)
 
         db = get_db()
         assert len(db.fetchall("SELECT * FROM notes")) == 2
@@ -452,7 +448,7 @@ class TestRemoveDeletedNotes:
         notes_root = db_fixture.notes_root
 
         create_note("projects", "note1.md", "# Note 1\n")
-        index_all_notes(notes_root, index_vectors=False)
+        index_all_notes(notes_root)
 
         # Try to clean up non-existent notebook
         removed = remove_deleted_notes(notes_root, notebook="nonexistent")
@@ -476,7 +472,7 @@ class TestTodoDatePreservation:
         note_path = create_note("projects", "test.md", content)
 
         # First index
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         # Get original created dates
         db = get_db()
@@ -494,7 +490,7 @@ class TestTodoDatePreservation:
             assert t["created_date"] == "2025-01-01"
 
         # Re-index the same file (simulating a force reindex)
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         # Check that created_dates are preserved
         final_todos = db.fetchall("SELECT id, created_date FROM todos ORDER BY id")
@@ -516,7 +512,7 @@ class TestTodoDatePreservation:
         note_path = create_note("projects", "test.md", content)
 
         # First index
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         # Get original completed date
         db = get_db()
@@ -528,7 +524,7 @@ class TestTodoDatePreservation:
         db.commit()
 
         # Re-index the same file
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         # Check that completed_date is preserved
         final_todos = db.fetchall("SELECT id, completed_date FROM todos")
@@ -552,7 +548,7 @@ class TestTodoDatePreservation:
         note_path = create_note("projects", "test.md", content)
 
         # First index
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         # Set the original todo's date to a past date
         db = get_db()
@@ -570,7 +566,7 @@ class TestTodoDatePreservation:
         )
 
         # Re-index
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         # Check dates
         todos = db.fetchall("SELECT content, created_date FROM todos ORDER BY content")
@@ -603,7 +599,7 @@ class TestInboxDetection:
         inbox_path.write_text("# Inbox\n\n- [ ] Inbox task\n")
 
         # Index the note
-        index_note(inbox_path, notes_root, index_vectors=False)
+        index_note(inbox_path, notes_root)
 
         db = get_db()
         todos = db.fetchall("SELECT * FROM todos")
@@ -620,7 +616,7 @@ class TestInboxDetection:
         note_path = create_note("projects", "todo.md", content)
 
         # Index the note
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         db = get_db()
         todos = db.fetchall("SELECT * FROM todos")
@@ -639,7 +635,7 @@ class TestInboxDetection:
         content = "# Tasks\n\n- [ ] Regular task\n"
         note_path = create_note("projects", "tasks.md", content)
 
-        index_note(note_path, notes_root, index_vectors=False)
+        index_note(note_path, notes_root)
 
         db = get_db()
         todos = db.fetchall("SELECT * FROM todos")

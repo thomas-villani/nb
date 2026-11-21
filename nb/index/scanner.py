@@ -18,11 +18,6 @@ if TYPE_CHECKING:
     from nb.models import Note
 from nb.core.note_parser import get_note
 from nb.core.todos import extract_todos, normalize_due_dates_in_file
-from nb.index.attachments_repo import (
-    delete_attachments_for_note,
-    extract_attachments_from_content,
-    upsert_attachments_batch,
-)
 from nb.index.db import Database, get_db
 from nb.index.todos_repo import (
     delete_todos_for_source,
@@ -34,14 +29,6 @@ from nb.utils.hashing import make_note_hash, make_note_id, normalize_path
 # Thread-local storage for database connections
 _thread_local = threading.local()
 
-# Flag to enable/disable vector search indexing
-# Set to False to skip vector indexing (useful if embeddings not available)
-ENABLE_VECTOR_INDEXING = True
-
-# Lock for vector indexing (localvectordb may not be thread-safe)
-_vector_lock = threading.Lock()
-
-# Logger for vector indexing issues
 _logger = logging.getLogger(__name__)
 
 
@@ -97,7 +84,7 @@ def _extract_note_data(path: Path, notes_root: Path) -> NoteData | None:
     if not note:
         return None
 
-    # Read the full content for storage and vector indexing
+    # Read the full content for storage and full-text search
     try:
         content = full_path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -223,38 +210,12 @@ def _persist_note_to_db(data: NoteData, db: Database) -> None:
     db.commit()
 
 
-def _index_note_vectors(data: NoteData, use_lock: bool = False) -> None:
-    """Index a note to the vector search database.
-
-    Args:
-        data: The extracted note data.
-        use_lock: Whether to use the vector lock (for thread safety).
-    """
-    if not ENABLE_VECTOR_INDEXING or not data.content:
-        return
-
-    def do_index() -> None:
-        try:
-            from nb.index.search import get_search
-
-            search = get_search()
-            search.index_note(data.note, data.content)
-        except Exception as e:
-            _logger.debug("Vector indexing failed for %s: %s", data.full_path, e)
-
-    if use_lock:
-        with _vector_lock:
-            do_index()
-    else:
-        do_index()
-
-
-def _index_note_todos_and_attachments(
+def _index_note_todos(
     data: NoteData,
     notes_root: Path,
     db: Database | None = None,
 ) -> None:
-    """Index todos and attachments from a note.
+    """Index todos from a note.
 
     Args:
         data: The extracted note data.
@@ -284,26 +245,6 @@ def _index_note_todos_and_attachments(
         upsert_todos_batch(todos, db=db, preserved_dates=preserved_dates)
     else:
         upsert_todos_batch(todos, preserved_dates=preserved_dates)
-
-    # Index attachments (delete existing first, then extract from content)
-    if db:
-        delete_attachments_for_note(data.full_path, db=db)
-    else:
-        delete_attachments_for_note(data.full_path)
-
-    if data.content:
-        # Extract note-level attachments
-        note_attachments = extract_attachments_from_content(
-            data.content,
-            parent_type="note",
-            parent_id=data.normalized_path,
-            source_path=data.full_path,
-        )
-        if note_attachments:
-            if db:
-                upsert_attachments_batch(note_attachments, db=db)
-            else:
-                upsert_attachments_batch(note_attachments)
 
 
 def _get_thread_db() -> Database:
@@ -490,7 +431,6 @@ def needs_reindex(path: Path, notes_root: Path | None = None) -> bool:
 def index_note(
     path: Path,
     notes_root: Path | None = None,
-    index_vectors: bool = True,
 ) -> None:
     """Index a single note file.
 
@@ -499,7 +439,6 @@ def index_note(
     Args:
         path: Path to the note file.
         notes_root: Override notes root directory.
-        index_vectors: Whether to also index to localvectordb for search.
 
     """
     if notes_root is None:
@@ -514,12 +453,8 @@ def index_note(
     db = get_db()
     _persist_note_to_db(data, db)
 
-    # Index to vector search (no lock needed for single-threaded operation)
-    if index_vectors:
-        _index_note_vectors(data, use_lock=False)
-
-    # Index todos and attachments
-    _index_note_todos_and_attachments(data, notes_root)
+    # Index todos
+    _index_note_todos(data, notes_root)
 
 
 def count_files_to_index(
@@ -569,7 +504,6 @@ def count_files_to_index(
 def index_all_notes(
     notes_root: Path | None = None,
     force: bool = False,
-    index_vectors: bool = True,
     max_workers: int = 4,
     notebook: str | None = None,
     on_progress: Callable[[int], None] | None = None,
@@ -579,7 +513,6 @@ def index_all_notes(
     Args:
         notes_root: Override notes root directory
         force: If True, reindex all files even if unchanged
-        index_vectors: Whether to also index to localvectordb for search
         max_workers: Maximum number of parallel workers (default 4)
         notebook: If specified, only index files in this notebook
         on_progress: Optional callback called after each file is indexed.
@@ -619,13 +552,12 @@ def index_all_notes(
     if not files_to_index:
         return 0
 
-    # For small batches or when vectors are needed, use sequential processing
-    # (vector indexing may not be thread-safe)
-    if len(files_to_index) <= 3 or (index_vectors and ENABLE_VECTOR_INDEXING):
+    # Small batches: sequential (thread setup isn't worth it)
+    if len(files_to_index) <= 3:
         count = 0
         for path in files_to_index:
             try:
-                index_note(path, notes_root, index_vectors=index_vectors)
+                index_note(path, notes_root)
                 count += 1
                 if on_progress:
                     on_progress(1)  # Advance by 1 (not cumulative count)
@@ -633,13 +565,11 @@ def index_all_notes(
                 _logger.warning("Failed to index note %s: %s", path, e)
         return count
 
-    # Parallel processing for larger batches without vector indexing
+    # Parallel processing for larger batches
     count = 0
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = {
-            executor.submit(
-                index_note_threadsafe, path, notes_root, index_vectors
-            ): path
+            executor.submit(index_note_threadsafe, path, notes_root): path
             for path in files_to_index
         }
         for future in as_completed(futures):
@@ -658,7 +588,6 @@ def index_all_notes(
 def index_note_threadsafe(
     path: Path,
     notes_root: Path,
-    index_vectors: bool = True,
 ) -> None:
     """Thread-safe version of index_note for use from background threads.
 
@@ -677,323 +606,8 @@ def index_note_threadsafe(
     db = _get_thread_db()
     _persist_note_to_db(data, db)
 
-    # Index to vector search (with lock for thread safety)
-    if index_vectors:
-        _index_note_vectors(data, use_lock=True)
-
-    # Index todos and attachments (using thread-local db)
-    _index_note_todos_and_attachments(data, notes_root, db=db)
-
-
-def rebuild_search_index(
-    notes_root: Path | None = None,
-    notebook: str | None = None,
-    on_progress: Callable[[int], None] | None = None,
-    batch_size: int = 25,
-) -> int:
-    """Rebuild the localvectordb search index from scratch.
-
-    Reads all notes from the database and indexes them to localvectordb.
-    Useful when the vector index is corrupted or needs to be regenerated.
-
-    Uses batch indexing for significantly better performance - batching
-    reduces the number of embedding API calls.
-
-    Args:
-        notes_root: Override notes root directory
-        notebook: If specified, only rebuild index for this notebook
-        on_progress: Optional callback called after each note is indexed.
-            The callback receives the number of notes indexed so far.
-        batch_size: Number of notes to index in each batch (default 25).
-
-    Returns:
-        Number of notes indexed.
-
-    """
-    from nb.models import Note
-
-    if notes_root is None:
-        notes_root = get_config().notes_root
-
-    if not ENABLE_VECTOR_INDEXING:
-        return 0
-
-    from nb.index.search import get_search
-
-    db = get_db()
-    search = get_search()
-
-    # Get notes from database (optionally filtered by notebook)
-    if notebook:
-        rows = db.fetchall(
-            "SELECT path, title, date, notebook, content FROM notes WHERE notebook = ?",
-            (notebook,),
-        )
-    else:
-        rows = db.fetchall("SELECT path, title, date, notebook, content FROM notes")
-
-    if not rows:
-        return 0
-
-    count = 0
-    batch: list[tuple[Note, str]] = []
-    pending_progress = 0  # Track notes added to batch but not yet reported
-    first_error: Exception | None = None  # Track first error for reporting
-
-    def flush_batch() -> int:
-        """Flush the current batch to the search index."""
-        nonlocal batch, first_error
-        if not batch:
-            return 0
-        try:
-            indexed = search.index_notes_batch(batch)
-            batch = []
-            return indexed
-        except Exception as e:
-            # Capture first error for reporting
-            if first_error is None:
-                first_error = e
-            # Fall back to one-by-one indexing on batch failure
-            indexed = 0
-            for note, content in batch:
-                try:
-                    search.index_note(note, content)
-                    indexed += 1
-                except Exception as e2:
-                    _logger.debug("Failed to index note %s: %s", note.path, e2)
-            batch = []
-            return indexed
-
-    for row in rows:
-        if not row["content"]:
-            continue
-
-        # Build a simple note-like object for indexing
-        note_path = Path(row["path"])
-        note = Note(
-            id=make_note_id(note_path),
-            path=note_path,
-            title=row["title"] or "",
-            date=None,  # Will be parsed from string if needed
-            tags=[],  # We'd need to query tags separately
-            links=[],
-            attachments=[],
-            notebook=row["notebook"] or "",
-            content_hash="",
-        )
-
-        # Get tags for this note
-        tag_rows = db.fetchall(
-            "SELECT tag FROM note_tags WHERE note_path = ?",
-            (row["path"],),
-        )
-        note.tags = [r["tag"] for r in tag_rows]
-
-        # Parse date if present
-        if row["date"]:
-            from datetime import date as date_type
-
-            try:
-                note.date = date_type.fromisoformat(row["date"])
-            except ValueError:
-                pass
-
-        batch.append((note, row["content"]))
-        pending_progress += 1
-
-        # Flush batch when it reaches the batch size
-        if len(batch) >= batch_size:
-            indexed = flush_batch()
-            count += indexed
-            # Report progress for all notes in the batch
-            if on_progress:
-                on_progress(pending_progress)  # Advance by batch size
-            pending_progress = 0
-
-    # Flush any remaining notes
-    if batch:
-        indexed = flush_batch()
-        count += indexed
-        if on_progress:
-            on_progress(pending_progress)  # Advance by remaining count
-
-    # If no notes were indexed but we had notes to index, raise the first error
-    if count == 0 and first_error is not None:
-        raise first_error
-
-    return count
-
-
-def count_notes_for_search_rebuild(notebook: str | None = None) -> int:
-    """Count notes that will be processed during search index rebuild.
-
-    Args:
-        notebook: If specified, only count notes in this notebook.
-
-    Returns:
-        Number of notes with content to index.
-    """
-    if not ENABLE_VECTOR_INDEXING:
-        return 0
-
-    db = get_db()
-    if notebook:
-        row = db.fetchone(
-            "SELECT COUNT(*) as cnt FROM notes WHERE notebook = ? AND content IS NOT NULL AND content != ''",
-            (notebook,),
-        )
-    else:
-        row = db.fetchone(
-            "SELECT COUNT(*) as cnt FROM notes WHERE content IS NOT NULL AND content != ''"
-        )
-    return row["cnt"] if row else 0
-
-
-def sync_search_index(
-    notebook: str | None = None,
-    on_progress: Callable[[int], None] | None = None,
-    batch_size: int = 25,
-) -> int:
-    """Sync notes from SQLite to VectorDB that are missing from VectorDB.
-
-    This is more efficient than a full rebuild when only some notes are missing.
-    Uses batch indexing for better performance.
-
-    Args:
-        notebook: If specified, only sync notes from this notebook
-        on_progress: Optional callback called after each batch is synced.
-            The callback receives the number of notes synced so far.
-        batch_size: Number of notes to index in each batch (default 25).
-
-    Returns:
-        Number of notes synced.
-
-    """
-    from nb.models import Note
-
-    if not ENABLE_VECTOR_INDEXING:
-        return 0
-
-    from nb.index.search import get_search
-
-    db = get_db()
-    search = get_search()
-
-    # Get all note paths from SQLite (optionally filtered by notebook)
-    if notebook:
-        sqlite_rows = db.fetchall(
-            "SELECT path, title, date, notebook, content FROM notes WHERE notebook = ?",
-            (notebook,),
-        )
-    else:
-        sqlite_rows = db.fetchall(
-            "SELECT path, title, date, notebook, content FROM notes"
-        )
-
-    if not sqlite_rows:
-        return 0
-
-    # Get all note paths from VectorDB
-    try:
-        vector_filter = {"notebook": notebook} if notebook else {}
-        vector_docs = search.db.filter(where=vector_filter, limit=10000)
-        vector_paths = {d.metadata.get("path") for d in vector_docs}
-    except Exception as e:
-        # If VectorDB query fails, treat as empty
-        _logger.debug("VectorDB query failed, treating as empty: %s", e)
-        vector_paths = set()
-
-    count = 0
-    batch: list[tuple[Note, str]] = []
-    pending_progress = 0  # Track notes added to batch but not yet reported
-    first_error: Exception | None = None  # Track first error for reporting
-
-    def flush_batch() -> int:
-        """Flush the current batch to the search index."""
-        nonlocal batch, first_error
-        if not batch:
-            return 0
-        try:
-            indexed = search.index_notes_batch(batch)
-            batch = []
-            return indexed
-        except Exception as e:
-            # Capture first error for reporting
-            if first_error is None:
-                first_error = e
-            # Fall back to one-by-one indexing on batch failure
-            indexed = 0
-            for note, content in batch:
-                try:
-                    search.index_note(note, content)
-                    indexed += 1
-                except Exception as e2:
-                    _logger.debug("Failed to index note %s: %s", note.path, e2)
-            batch = []
-            return indexed
-
-    # Find notes in SQLite but not in VectorDB
-    for row in sqlite_rows:
-        if row["path"] in vector_paths:
-            continue
-
-        if not row["content"]:
-            continue
-
-        # Build note object
-        note_path = Path(row["path"])
-        note = Note(
-            id=make_note_id(note_path),
-            path=note_path,
-            title=row["title"] or "",
-            date=None,
-            tags=[],
-            links=[],
-            attachments=[],
-            notebook=row["notebook"] or "",
-            content_hash="",
-        )
-
-        # Get tags
-        tag_rows = db.fetchall(
-            "SELECT tag FROM note_tags WHERE note_path = ?",
-            (row["path"],),
-        )
-        note.tags = [r["tag"] for r in tag_rows]
-
-        # Parse date
-        if row["date"]:
-            from datetime import date as date_type
-
-            try:
-                note.date = date_type.fromisoformat(row["date"])
-            except ValueError:
-                pass
-
-        batch.append((note, row["content"]))
-        pending_progress += 1
-
-        # Flush batch when it reaches the batch size
-        if len(batch) >= batch_size:
-            indexed = flush_batch()
-            count += indexed
-            # Report progress for all notes in the batch
-            if on_progress:
-                on_progress(pending_progress)  # Advance by batch size
-            pending_progress = 0
-
-    # Flush any remaining notes
-    if batch:
-        indexed = flush_batch()
-        count += indexed
-        if on_progress:
-            on_progress(pending_progress)  # Advance by remaining count
-
-    # If no notes were synced but we had notes to sync, raise the first error
-    if count == 0 and first_error is not None:
-        raise first_error
-
-    return count
+    # Index todos (using thread-local db)
+    _index_note_todos(data, notes_root, db=db)
 
 
 def index_todos_from_file(path: Path, notes_root: Path | None = None) -> int:
@@ -1109,7 +723,7 @@ def remove_deleted_notes(
 ) -> int:
     """Remove notes from the database that no longer exist on disk.
 
-    Also removes associated todos and entries from the localvectordb search index.
+    Also removes associated todos (the FTS index follows via triggers).
 
     Args:
         notes_root: Root path for notes. Defaults to config.notes_root.
@@ -1176,18 +790,6 @@ def remove_deleted_notes(
     if removed:
         db.commit()
 
-        # Remove from localvectordb search index
-        if ENABLE_VECTOR_INDEXING:
-            try:
-                from nb.index.search import get_search
-
-                search = get_search()
-                for path in removed_paths:
-                    search.delete_note(path)
-            except Exception as e:
-                # Don't fail if vector search cleanup fails
-                _logger.debug("Vector cleanup failed: %s", e)
-
     return removed
 
 
@@ -1201,7 +803,6 @@ def index_linked_note(
     notebook: str,
     alias: str,
     notes_root: Path | None = None,
-    index_vectors: bool = True,
     todo_exclude: bool = False,
     sync: bool = True,
     section: str | None = None,
@@ -1213,7 +814,6 @@ def index_linked_note(
         notebook: Notebook name for the note.
         alias: Alias of the linked note source.
         notes_root: Override notes root directory.
-        index_vectors: Whether to index for vector search.
         todo_exclude: Whether to exclude todos from this linked note.
         sync: Whether to sync changes (like normalizing due dates) back to the file.
 
@@ -1338,18 +938,6 @@ def index_linked_note(
         )
 
     db.commit()
-
-    # Index to localvectordb
-    if index_vectors and ENABLE_VECTOR_INDEXING and content:
-        try:
-            from nb.index.search import get_search
-
-            # Update path for search to include notebook context
-            note.path = Path(note_path)
-            search = get_search()
-            search.index_note(note, content)
-        except Exception as e:
-            _logger.debug("Vector indexing failed for %s: %s", note_path, e)
 
     # Also index todos from this file (batch for performance)
     # Preserve dates before deleting
@@ -1491,13 +1079,6 @@ def remove_linked_note_from_index(alias: str) -> int:
     """
     db = get_db()
 
-    # Get paths to remove from vector index
-    rows = db.fetchall(
-        "SELECT path FROM notes WHERE source_alias = ?",
-        (alias,),
-    )
-    paths = [row["path"] for row in rows]
-
     # Remove notes from database
     cursor = db.execute(
         "DELETE FROM notes WHERE source_alias = ?",
@@ -1511,16 +1092,5 @@ def remove_linked_note_from_index(alias: str) -> int:
     )
 
     db.commit()
-
-    # Remove from vector index
-    if ENABLE_VECTOR_INDEXING and paths:
-        try:
-            from nb.index.search import get_search
-
-            search = get_search()
-            for path in paths:
-                search.delete_note(path)
-        except Exception as e:
-            _logger.debug("Failed to remove notes from vector index: %s", e)
 
     return cursor.rowcount

@@ -10,13 +10,11 @@ import yaml
 from nb import config as config_module
 from nb.config import (
     Config,
-    EmbeddingsConfig,
     LinkedNoteConfig,
     LinkedTodoConfig,
     LLMConfig,
     LLMModelConfig,
     NotebookConfig,
-    _parse_embeddings,
     _parse_llm_config,
     _parse_notebooks,
     add_notebook,
@@ -105,26 +103,6 @@ class TestLinkedNoteConfig:
         assert linked.section == "vizier"
 
 
-class TestEmbeddingsConfig:
-    """Tests for EmbeddingsConfig dataclass."""
-
-    def test_defaults(self):
-        cfg = EmbeddingsConfig()
-
-        assert cfg.provider == "ollama"
-        assert cfg.model == "nomic-embed-text"
-        assert cfg.base_url is None
-        assert cfg.api_key is None
-
-    def test_custom(self):
-        cfg = EmbeddingsConfig(
-            provider="openai", model="text-embedding-3-small", api_key="sk-xxx"
-        )
-
-        assert cfg.provider == "openai"
-        assert cfg.api_key == "sk-xxx"
-
-
 class TestLLMModelConfig:
     """Tests for LLMModelConfig dataclass."""
 
@@ -147,17 +125,15 @@ class TestLLMConfig:
     def test_defaults(self):
         cfg = LLMConfig()
 
-        assert cfg.provider == "anthropic"
         assert cfg.api_key is None
         assert cfg.base_url is None
-        assert cfg.max_tokens == 4096
-        assert cfg.temperature == 0.7
+        assert cfg.max_tokens == 16000
+        assert cfg.temperature is None
         assert cfg.system_prompt is None
         assert isinstance(cfg.models, LLMModelConfig)
 
     def test_custom(self):
         cfg = LLMConfig(
-            provider="openai",
             api_key="sk-xxx",
             base_url="https://api.example.com",
             max_tokens=8192,
@@ -166,7 +142,6 @@ class TestLLMConfig:
             models=LLMModelConfig(smart="gpt-4o", fast="gpt-4o-mini"),
         )
 
-        assert cfg.provider == "openai"
         assert cfg.api_key == "sk-xxx"
         assert cfg.base_url == "https://api.example.com"
         assert cfg.max_tokens == 8192
@@ -181,19 +156,16 @@ class TestParseLLMConfig:
     def test_none_input(self):
         result = _parse_llm_config(None)
 
-        assert result.provider == "anthropic"
-        assert result.max_tokens == 4096
+        assert result.max_tokens == 16000
 
     def test_custom_config(self):
         data = {
-            "provider": "openai",
             "max_tokens": 8192,
             "temperature": 0.3,
             "models": {"smart": "gpt-4o", "fast": "gpt-4o-mini"},
         }
         result = _parse_llm_config(data)
 
-        assert result.provider == "openai"
         assert result.max_tokens == 8192
         assert result.temperature == 0.3
         assert result.models.smart == "gpt-4o"
@@ -201,15 +173,9 @@ class TestParseLLMConfig:
 
     def test_api_key_from_env(self, monkeypatch):
         monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-from-env")
-        result = _parse_llm_config({"provider": "anthropic"})
+        result = _parse_llm_config({})
 
         assert result.api_key == "test-key-from-env"
-
-    def test_api_key_from_env_openai(self, monkeypatch):
-        monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
-        result = _parse_llm_config({"provider": "openai"})
-
-        assert result.api_key == "openai-test-key"
 
     def test_config_api_key_ignored(self, monkeypatch):
         """API keys in config are ignored - only env vars are used."""
@@ -303,15 +269,6 @@ class TestConfig:
     def test_config_path(self, temp_config: Config):
         assert temp_config.config_path == temp_config.notes_root / ".nb" / "config.yaml"
 
-    def test_vectors_path(self, temp_config: Config):
-        assert temp_config.vectors_path == temp_config.notes_root / ".nb" / "vectors"
-
-    def test_attachments_path(self, temp_config: Config):
-        assert (
-            temp_config.attachments_path
-            == temp_config.notes_root / ".nb" / "attachments"
-        )
-
 
 class TestExpandPath:
     """Tests for expand_path function."""
@@ -355,39 +312,6 @@ class TestParseNotebooks:
         result = _parse_notebooks(data)
 
         assert result[0].is_external is True
-
-
-class TestParseEmbeddings:
-    """Tests for _parse_embeddings function."""
-
-    def test_none_input(self):
-        result = _parse_embeddings(None)
-        assert result.provider == "ollama"
-        assert result.model == "nomic-embed-text"
-
-    def test_custom_config(self, monkeypatch):
-        # Clear env var to test that config doesn't use it
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-
-        data = {
-            "provider": "openai",
-            "model": "text-embedding-3-small",
-        }
-        result = _parse_embeddings(data)
-
-        assert result.provider == "openai"
-        assert result.model == "text-embedding-3-small"
-        # API key comes from env var, not config - and we cleared it
-        assert result.api_key is None
-
-    def test_api_key_from_env(self, monkeypatch):
-        """API key is loaded from OPENAI_API_KEY env var for OpenAI provider."""
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-xxx")
-        data = {"provider": "openai"}
-        result = _parse_embeddings(data)
-
-        assert result.provider == "openai"
-        assert result.api_key == "sk-xxx"
 
 
 class TestLoadConfig:
@@ -663,29 +587,19 @@ class TestSerializeDataclassFields:
     def test_basic_serialization(self):
         from nb.config import SearchConfig, _serialize_dataclass_fields
 
-        config = SearchConfig(
-            vector_weight=0.8, score_threshold=0.5, recency_decay_days=60
-        )
+        config = SearchConfig(recency_decay_days=60)
         result = _serialize_dataclass_fields(config)
 
-        assert result == {
-            "vector_weight": 0.8,
-            "score_threshold": 0.5,
-            "recency_decay_days": 60,
-        }
+        assert result == {"recency_decay_days": 60}
 
     def test_excludes_none_by_default(self):
-        from nb.config import EmbeddingsConfig, _serialize_dataclass_fields
+        from nb.config import RecorderConfig, _serialize_dataclass_fields
 
-        config = EmbeddingsConfig(
-            provider="ollama", model="test", base_url=None, api_key=None
-        )
+        config = RecorderConfig(mic_device=None, sample_rate=16000)
         result = _serialize_dataclass_fields(config)
 
-        assert "base_url" not in result
-        assert "api_key" not in result
-        assert result["provider"] == "ollama"
-        assert result["model"] == "test"
+        assert "mic_device" not in result
+        assert result["sample_rate"] == 16000
 
     def test_with_defaults_only_includes_changes(self):
         from nb.config import RecorderConfig, _serialize_dataclass_fields
@@ -738,12 +652,6 @@ class TestLLMConfigGetSet:
     writing to the real user's config file.
     """
 
-    def test_get_llm_provider(self, mock_config: Config):
-        from nb.config import get_config_value
-
-        result = get_config_value("llm.provider")
-        assert result == "anthropic"
-
     def test_get_llm_models_smart(self, mock_config: Config):
         from nb.config import get_config_value
 
@@ -755,19 +663,6 @@ class TestLLMConfigGetSet:
 
         result = get_config_value("llm.models.fast")
         assert result == "claude-haiku-4-5"
-
-    def test_set_llm_provider(self, mock_config: Config, temp_notes_root: Path):
-        from nb.config import load_config, set_config_value
-
-        assert set_config_value("llm.provider", "openai") is True
-        cfg = load_config(temp_notes_root / ".nb" / "config.yaml")
-        assert cfg.llm.provider == "openai"
-
-    def test_set_llm_provider_invalid(self, mock_config: Config):
-        from nb.config import set_config_value
-
-        with pytest.raises(ValueError, match="must be one of"):
-            set_config_value("llm.provider", "invalid")
 
     def test_set_llm_max_tokens(self, mock_config: Config, temp_notes_root: Path):
         from nb.config import load_config, set_config_value
@@ -842,7 +737,6 @@ class TestLLMConfigSaveLoad:
             editor="code",
             notebooks=[NotebookConfig(name="daily", date_based=True)],
             llm=LLMConfig(
-                provider="openai",
                 max_tokens=8192,
                 temperature=0.5,
                 models=LLMModelConfig(smart="gpt-4o", fast="gpt-4o-mini"),
@@ -854,7 +748,6 @@ class TestLLMConfigSaveLoad:
         # Reload and verify
         loaded = load_config(cfg.config_path)
 
-        assert loaded.llm.provider == "openai"
         assert loaded.llm.max_tokens == 8192
         assert loaded.llm.temperature == 0.5
         assert loaded.llm.models.smart == "gpt-4o"

@@ -1,7 +1,7 @@
 """LLM client abstraction for AI features.
 
-Uses httpx for direct API calls (not SDK) to minimize CLI load time.
-Supports Anthropic Claude and OpenAI GPT models.
+Uses httpx for direct calls to the Anthropic Messages API (not the SDK) to keep CLI
+load time down. Anthropic Claude is the only provider.
 """
 
 from __future__ import annotations
@@ -20,32 +20,12 @@ if TYPE_CHECKING:
 
 # API endpoints
 ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages"
-OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
 
 # Anthropic API version
 ANTHROPIC_VERSION = "2023-06-01"
 
 # Default timeout for API calls (seconds)
 DEFAULT_TIMEOUT = 120.0
-
-# Models that don't support custom temperature settings
-# These models only accept temperature=1.0 (the default)
-MODELS_NO_CUSTOM_TEMPERATURE = {
-    "o1",
-    "o1-mini",
-    "o1-preview",
-    "o3-mini",
-    "gpt-5-mini",
-}
-
-
-def _supports_custom_temperature(model: str) -> bool:
-    """Check if a model supports custom temperature settings."""
-    model_lower = model.lower()
-    for pattern in MODELS_NO_CUSTOM_TEMPERATURE:
-        if pattern in model_lower:
-            return False
-    return True
 
 
 class LLMError(Exception):
@@ -134,11 +114,7 @@ class StreamChunk:
 
 
 class LLMClient:
-    """Provider-agnostic LLM client.
-
-    Supports Anthropic Claude and OpenAI GPT models via direct REST API calls.
-    Uses httpx for async-capable HTTP requests.
-    """
+    """Anthropic Messages API client over plain httpx."""
 
     def __init__(self, config: LLMConfig):
         """Initialize the LLM client.
@@ -155,23 +131,14 @@ class LLMClient:
     def _validate_config(self) -> None:
         """Validate the configuration."""
         if not self.config.api_key:
-            env_var = (
-                "ANTHROPIC_API_KEY"
-                if self.config.provider == "anthropic"
-                else "OPENAI_API_KEY"
-            )
             raise LLMConfigError(
-                f"No API key configured. Set {env_var} environment variable "
-                f"or configure llm.api_key in nb config."
+                "No API key configured. Set the ANTHROPIC_API_KEY environment variable "
+                "(or add it to .nb/.env)."
             )
 
     def _get_base_url(self) -> str:
         """Get the base URL for API calls."""
-        if self.config.base_url:
-            return self.config.base_url
-        if self.config.provider == "anthropic":
-            return ANTHROPIC_API_URL
-        return OPENAI_API_URL
+        return self.config.base_url or ANTHROPIC_API_URL
 
     def _build_anthropic_request(
         self,
@@ -265,94 +232,6 @@ class LLMClient:
 
         return headers, body
 
-    def _build_openai_request(
-        self,
-        messages: list[Message],
-        model: str,
-        system: str | None = None,
-        max_tokens: int | None = None,
-        temperature: float | None = None,
-        stream: bool = False,
-        tools: list[ToolDefinition] | None = None,
-    ) -> tuple[dict[str, str], dict[str, Any]]:
-        """Build OpenAI API request headers and body."""
-        headers = {
-            "Authorization": f"Bearer {self.config.api_key}",
-            "Content-Type": "application/json",
-        }
-
-        # Convert messages to OpenAI format
-        openai_messages = []
-
-        # Add system message first
-        system_content = system or self.config.system_prompt
-        if system_content:
-            openai_messages.append({"role": "system", "content": system_content})
-
-        for m in messages:
-            if m.role == "system":
-                continue
-            if m.role == "tool" and m.tool_result:
-                # Tool result message
-                openai_messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": m.tool_result.tool_call_id,
-                        "content": m.tool_result.content,
-                    }
-                )
-            elif m.tool_calls:
-                # Assistant message with tool calls
-                msg: dict[str, Any] = {
-                    "role": "assistant",
-                    "content": m.content or None,
-                }
-                msg["tool_calls"] = [
-                    {
-                        "id": tc.id,
-                        "type": "function",
-                        "function": {
-                            "name": tc.name,
-                            "arguments": json.dumps(tc.arguments),
-                        },
-                    }
-                    for tc in m.tool_calls
-                ]
-                openai_messages.append(msg)
-            else:
-                openai_messages.append({"role": m.role, "content": m.content})
-
-        body: dict[str, Any] = {
-            "model": model,
-            "messages": openai_messages,
-        }
-
-        # Only set temperature for models that support it
-        if _supports_custom_temperature(model):
-            if temperature is not None:
-                body["temperature"] = temperature
-            elif self.config.temperature is not None:
-                body["temperature"] = self.config.temperature
-
-        if stream:
-            body["stream"] = True
-
-        # Add tools if provided
-        if tools:
-            body["tools"] = [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": t.name,
-                        "description": t.description,
-                        "parameters": t.parameters,
-                    },
-                }
-                for t in tools
-            ]
-
-        return headers, body
-
     def _parse_anthropic_response(self, data: dict[str, Any]) -> LLMResponse:
         """Parse Anthropic API response."""
         content = ""
@@ -380,54 +259,11 @@ class LLMClient:
             tool_calls=tool_calls if tool_calls else None,
         )
 
-    def _parse_openai_response(self, data: dict[str, Any]) -> LLMResponse:
-        """Parse OpenAI API response."""
-        choices = data.get("choices", [])
-        content = ""
-        stop_reason = None
-        tool_calls = []
-
-        if choices:
-            message = choices[0].get("message", {})
-            content = message.get("content", "") or ""
-            stop_reason = choices[0].get("finish_reason")
-
-            # Parse tool calls
-            for tc in message.get("tool_calls", []):
-                if tc.get("type") == "function":
-                    func = tc.get("function", {})
-                    try:
-                        args = json.loads(func.get("arguments", "{}"))
-                    except json.JSONDecodeError:
-                        args = {}
-                    tool_calls.append(
-                        ToolCall(
-                            id=tc.get("id", ""),
-                            name=func.get("name", ""),
-                            arguments=args,
-                        )
-                    )
-
-        usage = data.get("usage", {})
-        return LLMResponse(
-            content=content,
-            model=data.get("model", ""),
-            input_tokens=usage.get("prompt_tokens", 0),
-            output_tokens=usage.get("completion_tokens", 0),
-            stop_reason=stop_reason,
-            tool_calls=tool_calls if tool_calls else None,
-        )
-
     def _handle_error_response(self, response: httpx.Response) -> None:
         """Handle error responses from the API."""
         try:
             data = response.json()
-            if self.config.provider == "anthropic":
-                error = data.get("error", {})
-                message = error.get("message", str(data))
-            else:
-                error = data.get("error", {})
-                message = error.get("message", str(data))
+            message = data.get("error", {}).get("message", str(data))
         except Exception:
             message = response.text
 
@@ -475,14 +311,9 @@ class LLMClient:
 
         url = self._get_base_url()
 
-        if self.config.provider == "anthropic":
-            headers, body = self._build_anthropic_request(
-                messages, model, system, max_tokens, temperature, tools=tools
-            )
-        else:
-            headers, body = self._build_openai_request(
-                messages, model, system, max_tokens, temperature, tools=tools
-            )
+        headers, body = self._build_anthropic_request(
+            messages, model, system, max_tokens, temperature, tools=tools
+        )
 
         with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
             response = client.post(url, headers=headers, json=body)
@@ -490,11 +321,7 @@ class LLMClient:
         if response.status_code != 200:
             self._handle_error_response(response)
 
-        data = response.json()
-
-        if self.config.provider == "anthropic":
-            return self._parse_anthropic_response(data)
-        return self._parse_openai_response(data)
+        return self._parse_anthropic_response(response.json())
 
     def complete_stream(
         self,
@@ -528,14 +355,9 @@ class LLMClient:
 
         url = self._get_base_url()
 
-        if self.config.provider == "anthropic":
-            headers, body = self._build_anthropic_request(
-                messages, model, system, max_tokens, temperature, stream=True
-            )
-        else:
-            headers, body = self._build_openai_request(
-                messages, model, system, max_tokens, temperature, stream=True
-            )
+        headers, body = self._build_anthropic_request(
+            messages, model, system, max_tokens, temperature, stream=True
+        )
 
         with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
             with client.stream("POST", url, headers=headers, json=body) as response:
@@ -544,10 +366,7 @@ class LLMClient:
                     response.read()
                     self._handle_error_response(response)
 
-                if self.config.provider == "anthropic":
-                    yield from self._parse_anthropic_stream(response)
-                else:
-                    yield from self._parse_openai_stream(response)
+                yield from self._parse_anthropic_stream(response)
 
     def _parse_anthropic_stream(
         self, response: httpx.Response
@@ -593,29 +412,6 @@ class LLMClient:
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                 )
-
-    def _parse_openai_stream(self, response: httpx.Response) -> Iterator[StreamChunk]:
-        """Parse streaming response from OpenAI API."""
-        for line in response.iter_lines():
-            if not line or not line.startswith("data: "):
-                continue
-
-            data_str = line[6:]  # Remove "data: " prefix
-            if data_str == "[DONE]":
-                yield StreamChunk(content="", is_final=True)
-                break
-
-            try:
-                data = json.loads(data_str)
-            except json.JSONDecodeError:
-                continue
-
-            choices = data.get("choices", [])
-            if choices:
-                delta = choices[0].get("delta", {})
-                content = delta.get("content", "")
-                if content:
-                    yield StreamChunk(content=content)
 
 
 # Convenience functions

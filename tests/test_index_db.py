@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from nb import config as config_module
-from nb.config import Config, EmbeddingsConfig, NotebookConfig
+from nb.config import Config, NotebookConfig
 from nb.index.db import (
     SCHEMA_VERSION,
     Database,
@@ -40,7 +40,6 @@ def mock_config_for_rebuild(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         notes_root=notes_root,
         editor="echo",
         notebooks=[NotebookConfig(name="daily", date_based=True)],
-        embeddings=EmbeddingsConfig(),
     )
 
     config_module.reset_config()

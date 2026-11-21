@@ -1,24 +1,32 @@
-"""Unified search module using localvectordb for keyword, semantic, and hybrid search."""
+"""Full-text search over notes (SQLite FTS5) and regex grep over note files.
+
+Search is lexical only: the ``notes_fts`` table (see SCHEMA_V21 in ``nb/index/db.py``) is an
+external-content FTS5 index over ``notes(title, content)``, kept in sync by triggers, so
+writing a note into the ``notes`` table makes it searchable with no extra step. Ranking is
+BM25. Semantic retrieval is left to the MCP-connected agent, which can issue several keyword
+queries; see docs/simplification.md.
+"""
 
 from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from localvectordb import VectorDB
-from localvectordb.core import MetadataField, MetadataFieldType
-
 if TYPE_CHECKING:
     from nb.config import Config
-    from nb.models import Note
+    from nb.index.db import Database
 
 _logger = logging.getLogger(__name__)
 
 
 SNIPPET_SEPARATOR = "  …  "
+
+_TOKEN_RE = re.compile(r"\w[\w'-]*\*?", re.UNICODE)
+_PHRASE_RE = re.compile(r'"([^"]+)"')
 
 
 @dataclass
@@ -46,435 +54,187 @@ class GrepResult:
     context_after: list[str]
 
 
-# Metadata schema for notes in localvectordb
-NOTES_SCHEMA = {
-    "path": MetadataField(type=MetadataFieldType.TEXT, indexed=True),
-    "title": MetadataField(
-        type=MetadataFieldType.TEXT,
-        indexed=True,
-        embedding_enabled=True,
-        fts_enabled=True,
-    ),
-    "notebook": MetadataField(type=MetadataFieldType.TEXT, indexed=True),
-    "date": MetadataField(type=MetadataFieldType.DATE, indexed=True),
-    "tags": MetadataField(type=MetadataFieldType.JSON),
-}
+def build_match_query(query: str, operator: str = "AND") -> str | None:
+    """Turn free text into a safe FTS5 MATCH expression.
 
+    Each word becomes a quoted token, so punctuation and bare words like ``or``/``not``
+    can't break the FTS5 parser. A trailing ``*`` is kept as a prefix match, and text in
+    double quotes stays together as a phrase.
 
-def strip_images_for_embedding(content: str) -> str:
-    """Strip images from markdown content before sending to vector embedding.
-
-    Base64-encoded images can be extremely large and exceed token limits for
-    embedding models. This function removes all images using all2md's AST
-    processing to ensure clean text is sent for embedding.
-
-    Args:
-        content: Markdown content that may contain images.
-
-    Returns:
-        Markdown content with all images removed.
+    Returns None if the query has no searchable tokens.
     """
-    if not content:
-        return content
-
-    try:
-        from all2md import to_markdown
-        from all2md.transforms import RemoveImagesTransform
-
-        # Parse markdown and render with transform applied
-        return to_markdown(
-            content,
-            source_format="markdown",
-            transforms=[RemoveImagesTransform()],
-        )
-    except Exception as e:
-        # If transform fails, fall back to original content
-        # This ensures indexing continues even if all2md has issues
-        _logger.debug("Failed to strip images from content: %s", e)
-        return content
+    parts: list[str] = []
+    for phrase in _PHRASE_RE.findall(query):
+        words = [w.rstrip("*") for w in _TOKEN_RE.findall(phrase)]
+        if words:
+            parts.append('"' + " ".join(words) + '"')
+    for word in _TOKEN_RE.findall(_PHRASE_RE.sub(" ", query)):
+        token = word.rstrip("*")
+        if token:
+            parts.append(f'"{token}"' + ("*" if word.endswith("*") else ""))
+    if not parts:
+        return None
+    return f" {operator} ".join(parts)
 
 
-def _embeddable_text(note: Note, content: str) -> str:
-    """Return the text to embed for a note, with images stripped.
+def _relative_scores(ranks: list[float]) -> list[float]:
+    """Turn FTS5 bm25() values (more negative = better) into 0-1 scores, best = 1.0.
 
-    Image-only notes (e.g. converted scans) become an empty string after image
-    stripping, and the embeddings API rejects empty input with a 400 error. Fall
-    back to the note's title/filename so indexing never sends an empty document
-    and the note stays searchable.
+    Absolute BM25 values aren't comparable across queries and collapse toward zero in
+    small corpora (a term found in most notes gets a near-zero IDF), so scores are
+    relative to the best match of this query.
     """
-    clean = strip_images_for_embedding(content)
-    if clean.strip():
-        return clean
-    return note.title or note.path.name
+    relevance = [max(-r, 0.0) for r in ranks]
+    best = max(relevance, default=0.0)
+    if best <= 0:
+        return [1.0 for _ in ranks]
+    return [r / best for r in relevance]
 
 
 class NoteSearch:
-    """Unified search interface using localvectordb.
+    """BM25 full-text search over the notes index."""
 
-    Supports keyword search (FTS5), semantic search (vectors),
-    and hybrid search (combined).
-    """
-
-    def __init__(self, config: Config):
-        """Initialize the search engine.
-
-        Args:
-            config: Application configuration with embedding settings.
-
-        """
+    def __init__(self, config: Config, db: Database | None = None):
         self.config = config
-        self._db: Any = None
-
-    def __del__(self):
-        if self._db is not None:
-            self._db.close()
+        self._db = db
 
     @property
-    def db(self) -> Any:
-        """Lazy-initialize the VectorDB connection."""
+    def db(self) -> Database:
         if self._db is None:
-            # Build embedding config
-            embedding_config = {}
-            if self.config.embeddings.base_url:
-                embedding_config["base_url"] = self.config.embeddings.base_url
-            if self.config.embeddings.api_key:
-                embedding_config["api_key"] = self.config.embeddings.api_key
+            from nb.index.db import get_db
 
-            self._db = VectorDB(
-                name="notes",
-                base_path=str(self.config.vectors_path),
-                metadata_schema=NOTES_SCHEMA,
-                embedding_provider=self.config.embeddings.provider,
-                embedding_model=self.config.embeddings.model,
-                embedding_config=embedding_config if embedding_config else None,
-                chunking_method=self.config.embeddings.chunking_method,
-                chunk_size=self.config.embeddings.chunk_size,
-            )
+            self._db = get_db()
         return self._db
-
-    def index_note(self, note: Note, content: str) -> None:
-        """Add or update a note in the search index.
-
-        Args:
-            note: The note to index.
-            content: The full text content of the note.
-
-        """
-        # Strip images (especially base64) to avoid exceeding embedding token limits;
-        # falls back to title/filename if the note is empty after stripping.
-        clean_content = _embeddable_text(note, content)
-
-        self.db.upsert(
-            documents=[clean_content],
-            metadata=[
-                {
-                    "path": str(note.path),
-                    "title": note.title,
-                    "notebook": note.notebook,
-                    "date": note.date.isoformat() if note.date else None,
-                    "tags": note.tags,
-                }
-            ],
-            ids=[str(note.path)],
-        )
-
-    def index_notes_batch(
-        self,
-        notes: list[tuple[Note, str]],
-    ) -> int:
-        """Add or update multiple notes in the search index in a single batch.
-
-        This is significantly faster than calling index_note() repeatedly
-        because it reduces the number of embedding API calls.
-
-        Args:
-            notes: List of (note, content) tuples to index.
-
-        Returns:
-            Number of notes successfully indexed.
-        """
-        if not notes:
-            return 0
-
-        documents = []
-        metadata_list = []
-        ids = []
-
-        for note, content in notes:
-            if not content:
-                continue
-            # Strip images (especially base64) to avoid exceeding embedding token limits;
-            # falls back to title/filename if the note is empty after stripping.
-            clean_content = _embeddable_text(note, content)
-            documents.append(clean_content)
-            metadata_list.append(
-                {
-                    "path": str(note.path),
-                    "title": note.title,
-                    "notebook": note.notebook,
-                    "date": note.date.isoformat() if note.date else None,
-                    "tags": note.tags,
-                }
-            )
-            ids.append(str(note.path))
-
-        if not documents:
-            return 0
-
-        self.db.upsert(
-            documents=documents,
-            metadata=metadata_list,
-            ids=ids,
-        )
-        return len(documents)
-
-    def delete_note(self, path: str) -> None:
-        """Remove a note from the search index.
-
-        Args:
-            path: The path of the note to remove.
-
-        """
-        try:
-            self.db.delete([path])
-        except Exception as e:
-            # Ignore errors if note doesn't exist in index
-            _logger.debug("Failed to delete note %s from vector index: %s", path, e)
 
     def search(
         self,
         query: str,
-        search_type: str = "hybrid",
         k: int = 10,
         filters: dict | None = None,
-        vector_weight: float | None = None,
         date_start: str | None = None,
         date_end: str | None = None,
         recency_boost: float = 0.0,
-        score_threshold: float | None = None,
+        snippet_tokens: int = 24,
     ) -> list[SearchResult]:
-        """Search notes using keyword, semantic, or hybrid search.
+        """Search notes, best match first.
+
+        All query words must match; if that finds nothing, falls back to matching any word
+        (still BM25-ranked, so notes containing more of the words rank higher).
 
         Args:
-            query: The search query.
-            search_type: One of "keyword", "vector", or "hybrid".
-            k: Maximum number of results to return.
-            filters: Optional metadata filters (e.g., {"notebook": "daily"}).
-            vector_weight: Weight for vector results in hybrid search (0-1).
-                          If None, uses config.search.vector_weight.
-            date_start: Filter to notes on or after this date (ISO format).
-            date_end: Filter to notes on or before this date (ISO format).
-            recency_boost: Weight (0-1) to boost recent results. 0 = no boost.
-            score_threshold: Minimum score for result to be displayed.
-                            If None, uses config.search.score_threshold.
-
-        Returns:
-            List of search results sorted by relevance (with optional recency boost).
-
+            query: Free text. ``"quoted phrases"`` and trailing ``*`` prefixes work.
+            k: Maximum number of results.
+            filters: Optional ``{"notebook": name | {"$in": [...]}}`` and/or
+                ``{"tags": {"$contains": tag}}``.
+            date_start: Only notes dated on/after this ISO date.
+            date_end: Only notes dated on/before this ISO date.
+            recency_boost: Weight (0-1) blending relevance with how recent the note is.
+            snippet_tokens: Snippet length in tokens (FTS5 caps this at 64).
         """
-        # Use config defaults if not specified
-        if vector_weight is None:
-            vector_weight = self.config.search.vector_weight
-        if score_threshold is None:
-            score_threshold = self.config.search.score_threshold
-        # Build combined filters
-        combined_filters = dict(filters) if filters else {}
-
-        # Add date range filters
-        if date_start and date_end:
-            combined_filters["date"] = {">=": date_start, "<=": date_end}
-        elif date_start:
-            combined_filters["date"] = {">=": date_start}
-        elif date_end:
-            combined_filters["date"] = {"<=": date_end}
-
-        try:
-            # Fetch more chunks than k so we have enough material to collapse
-            # multi-chunk files into a single result per file.
-            fetch_k = max(k * 5, 30)
-            results = self.db.query(
-                query,
-                search_type=search_type,
-                k=fetch_k,
-                filters=combined_filters if combined_filters else None,
-                vector_weight=vector_weight,
-                score_threshold=score_threshold,
-                return_type="chunks",  # Return matching chunks, not whole documents
-            )
-        except Exception as e:
-            # Handle case where index is empty or query fails
-            if "empty" in str(e).lower() or "no documents" in str(e).lower():
+        results: list[SearchResult] = []
+        for operator in ("AND", "OR"):
+            match = build_match_query(query, operator)
+            if match is None:
                 return []
-            raise
+            results = self._run(match, k, filters, date_start, date_end, snippet_tokens)
+            if results:
+                break
 
-        chunk_results = [
-            SearchResult(
-                path=r.metadata.get("path", ""),
-                title=r.metadata.get("title"),
-                snippet=r.content or "",
-                score=r.score,
-                notebook=r.metadata.get("notebook"),
-                date=r.metadata.get("date"),
-                tags=r.metadata.get("tags"),
-            )
-            for r in results
-        ]
+        if recency_boost > 0 and results:
+            results = self._apply_recency_boost(results, recency_boost)
+        return results[:k]
 
-        search_results = self._group_results_by_path(chunk_results)
+    async def search_async(self, query: str, **kwargs: Any) -> list[SearchResult]:
+        """Async wrapper; FTS queries are fast enough to run inline."""
+        return self.search(query, **kwargs)
 
-        # Apply recency boost if requested
-        if recency_boost > 0 and search_results:
-            search_results = self._apply_recency_boost(search_results, recency_boost)
-
-        return search_results[:k]
-
-    async def search_async(
+    def _run(
         self,
-        query: str,
-        search_type: str = "hybrid",
-        k: int = 10,
-        filters: dict | None = None,
-        vector_weight: float | None = None,
-        date_start: str | None = None,
-        date_end: str | None = None,
-        recency_boost: float = 0.0,
-        score_threshold: float | None = None,
+        match: str,
+        k: int,
+        filters: dict | None,
+        date_start: str | None,
+        date_end: str | None,
+        snippet_tokens: int = 24,
     ) -> list[SearchResult]:
-        """Async search notes using keyword, semantic, or hybrid search.
+        where = ["notes_fts MATCH ?"]
+        params: list[Any] = [match]
+        filters = filters or {}
 
-        This is the async version of search() that uses localvectordb's
-        async query method for non-blocking search in TUI applications.
+        notebook = filters.get("notebook")
+        if isinstance(notebook, str):
+            where.append("n.notebook = ?")
+            params.append(notebook)
+        elif isinstance(notebook, dict) and "$in" in notebook:
+            values = list(notebook["$in"])
+            where.append(f"n.notebook IN ({','.join('?' * len(values))})")
+            params.extend(values)
 
-        Args:
-            query: The search query.
-            search_type: One of "keyword", "vector", or "hybrid".
-            k: Maximum number of results to return.
-            filters: Optional metadata filters (e.g., {"notebook": "daily"}).
-            vector_weight: Weight for vector results in hybrid search (0-1).
-                          If None, uses config.search.vector_weight.
-            date_start: Filter to notes on or after this date (ISO format).
-            date_end: Filter to notes on or before this date (ISO format).
-            recency_boost: Weight (0-1) to boost recent results. 0 = no boost.
-            score_threshold: Minimum score for result to be displayed.
-                            If None, uses config.search.score_threshold.
+        tag = filters.get("tags")
+        if isinstance(tag, dict):
+            tag = tag.get("$contains")
+        if tag:
+            where.append(
+                "EXISTS (SELECT 1 FROM note_tags t WHERE t.note_path = n.path AND t.tag = ?)"
+            )
+            params.append(tag)
 
-        Returns:
-            List of search results sorted by relevance (with optional recency boost).
+        if date_start:
+            where.append("n.date >= ?")
+            params.append(date_start)
+        if date_end:
+            where.append("n.date <= ?")
+            params.append(date_end)
 
+        # Title matches weigh 5x body matches.
+        sql = f"""
+            SELECT n.path, n.title, n.notebook, n.date,
+                   snippet(notes_fts, 1, '', '', '…', {max(1, min(int(snippet_tokens), 64))}) AS snip,
+                   bm25(notes_fts, 5.0, 1.0) AS rank
+            FROM notes_fts
+            JOIN notes n ON n.rowid = notes_fts.rowid
+            WHERE {" AND ".join(where)}
+            ORDER BY rank
+            LIMIT ?
         """
-        # Use config defaults if not specified
-        if vector_weight is None:
-            vector_weight = self.config.search.vector_weight
-        if score_threshold is None:
-            score_threshold = self.config.search.score_threshold
-
-        # Build combined filters
-        combined_filters = dict(filters) if filters else {}
-
-        # Add date range filters
-        if date_start and date_end:
-            combined_filters["date"] = {">=": date_start, "<=": date_end}
-        elif date_start:
-            combined_filters["date"] = {">=": date_start}
-        elif date_end:
-            combined_filters["date"] = {"<=": date_end}
-
+        params.append(k)
         try:
-            # Fetch more chunks than k so we have enough material to collapse
-            # multi-chunk files into a single result per file.
-            fetch_k = max(k * 5, 30)
-            results = await self.db.query_async(
-                query,
-                search_type=search_type,
-                k=fetch_k,
-                filters=combined_filters if combined_filters else None,
-                vector_weight=vector_weight,
-                score_threshold=score_threshold,
-                return_type="chunks",  # Return matching chunks, not whole documents
-            )
-        except Exception as e:
-            # Handle case where index is empty or query fails
-            if "empty" in str(e).lower() or "no documents" in str(e).lower():
-                return []
-            raise
+            rows = self.db.fetchall(sql, tuple(params))
+        except sqlite3.OperationalError as e:
+            _logger.debug("FTS query failed for %r: %s", match, e)
+            return []
 
-        chunk_results = [
+        tags_by_path = self._tags_for([r["path"] for r in rows])
+        scores = _relative_scores([r["rank"] for r in rows])
+        return [
             SearchResult(
-                path=r.metadata.get("path", ""),
-                title=r.metadata.get("title"),
-                snippet=r.content or "",
-                score=r.score,
-                notebook=r.metadata.get("notebook"),
-                date=r.metadata.get("date"),
-                tags=r.metadata.get("tags"),
+                path=r["path"],
+                title=r["title"],
+                snippet=(r["snip"] or "").replace("\n", " ").strip(),
+                score=score,
+                notebook=r["notebook"],
+                date=r["date"],
+                tags=tags_by_path.get(r["path"], []),
             )
-            for r in results
+            for r, score in zip(rows, scores, strict=True)
         ]
 
-        search_results = self._group_results_by_path(chunk_results)
-
-        # Apply recency boost if requested
-        if recency_boost > 0 and search_results:
-            search_results = self._apply_recency_boost(search_results, recency_boost)
-
-        return search_results[:k]
-
-    @staticmethod
-    def _group_results_by_path(
-        chunks: list[SearchResult], max_snippets_per_file: int = 3
-    ) -> list[SearchResult]:
-        """Collapse multiple matching chunks from the same file into one result.
-
-        Snippets from the top-scoring chunks per file are joined with
-        SNIPPET_SEPARATOR so callers can split them back apart for display.
-        The combined result inherits the best chunk's score.
-        """
-        grouped: dict[str, list[SearchResult]] = {}
-        for chunk in chunks:
-            grouped.setdefault(chunk.path, []).append(chunk)
-
-        combined: list[SearchResult] = []
-        for path, chunk_list in grouped.items():
-            chunk_list.sort(key=lambda c: c.score, reverse=True)
-            snippets: list[str] = []
-            for c in chunk_list[:max_snippets_per_file]:
-                s = (c.snippet or "").replace("\n", " ").strip()
-                if s and s not in snippets:
-                    snippets.append(s)
-            best = chunk_list[0]
-            combined.append(
-                SearchResult(
-                    path=path,
-                    title=best.title,
-                    snippet=SNIPPET_SEPARATOR.join(snippets),
-                    score=best.score,
-                    notebook=best.notebook,
-                    date=best.date,
-                    tags=best.tags,
-                    match_count=len(chunk_list),
-                )
-            )
-
-        combined.sort(key=lambda r: r.score, reverse=True)
-        return combined
+    def _tags_for(self, paths: list[str]) -> dict[str, list[str]]:
+        if not paths:
+            return {}
+        rows = self.db.fetchall(
+            f"SELECT note_path, tag FROM note_tags WHERE note_path IN ({','.join('?' * len(paths))})",
+            tuple(paths),
+        )
+        out: dict[str, list[str]] = {}
+        for r in rows:
+            out.setdefault(r["note_path"], []).append(r["tag"])
+        return out
 
     def _apply_recency_boost(
         self, results: list[SearchResult], boost_weight: float
     ) -> list[SearchResult]:
-        """Apply a recency boost to search results.
-
-        Recent documents get a score boost proportional to how recent they are.
-        The boost decays exponentially over time using config.search.recency_decay_days
-        as the half-life.
-
-        Args:
-            results: List of search results.
-            boost_weight: How much to weight recency (0-1).
-
-        Returns:
-            Results re-sorted with recency boost applied.
-
-        """
+        """Blend relevance with recency (exponential decay, half-life recency_decay_days)."""
         from datetime import date as date_type
 
         today = date_type.today()
@@ -483,64 +243,44 @@ class NoteSearch:
         for r in results:
             if r.date:
                 try:
-                    # Parse date and calculate age in days
-                    note_date = date_type.fromisoformat(r.date)
-                    age_days = (today - note_date).days
-
-                    # Exponential decay with configurable half-life
-                    # recency_factor is 1.0 for today, ~0.5 for decay_days ago, etc.
+                    age_days = (today - date_type.fromisoformat(r.date)).days
                     recency_factor = 2 ** (-age_days / decay_days)
-
-                    # Combine relevance score with recency
-                    # Final score = (1-weight)*relevance + weight*recency
                     r.score = (
                         1 - boost_weight
                     ) * r.score + boost_weight * recency_factor
                 except (ValueError, TypeError):
-                    pass  # Keep original score if date parsing fails
-
-        # Re-sort by new score
+                    pass
         results.sort(key=lambda x: x.score, reverse=True)
         return results
 
     def search_by_tag(self, tag: str, k: int = 20) -> list[SearchResult]:
-        """Find notes with a specific tag.
-
-        Args:
-            tag: The tag to search for.
-            k: Maximum number of results.
-
-        Returns:
-            List of notes containing the tag.
-
-        """
-        try:
-            docs = self.db.filter(
-                where={"tags": {"$contains": tag}},
-                limit=k,
-            )
-        except Exception as e:
-            _logger.debug("Failed to filter by tag %s: %s", tag, e)
-            return []
-
+        """Find notes with a specific tag, most recent first."""
+        rows = self.db.fetchall(
+            """
+            SELECT n.path, n.title, n.notebook, n.date, substr(n.content, 1, 200) AS snip
+            FROM note_tags t JOIN notes n ON n.path = t.note_path
+            WHERE t.tag = ?
+            ORDER BY n.date DESC
+            LIMIT ?
+            """,
+            (tag, k),
+        )
         return [
             SearchResult(
-                path=d.metadata.get("path", ""),
-                title=d.metadata.get("title"),
-                snippet=d.content[:200] if d.content else "",
-                score=1.0,  # Filter results don't have scores
-                notebook=d.metadata.get("notebook"),
-                date=d.metadata.get("date"),
-                tags=d.metadata.get("tags"),
+                path=r["path"],
+                title=r["title"],
+                snippet=r["snip"] or "",
+                score=1.0,
+                notebook=r["notebook"],
+                date=r["date"],
+                tags=[tag],
             )
-            for d in docs
+            for r in rows
         ]
 
     def close(self) -> None:
-        """Close the VectorDB connection."""
-        if self._db is not None:
-            self._db.close()
-            self._db = None
+        """Drop the reference; the shared connection is owned by nb.index.db."""
+        self._db = None
 
 
 def grep_notes(
@@ -555,7 +295,7 @@ def grep_notes(
 ) -> list[GrepResult]:
     """Search notes with regex pattern matching.
 
-    Unlike the localvectordb search, this performs raw regex matching
+    Unlike FTS search, this performs raw regex matching
     on the markdown files directly.
 
     Args:
@@ -698,22 +438,16 @@ _search: NoteSearch | None = None
 
 
 def get_search() -> NoteSearch:
-    """Get the global search instance.
-
-    Initializes the search engine on first call.
-    """
+    """Get the global search instance."""
     global _search
     if _search is None:
         from nb.config import get_config
 
-        config = get_config()
-        _search = NoteSearch(config)
+        _search = NoteSearch(get_config())
     return _search
 
 
 def reset_search() -> None:
     """Reset the search instance (useful for testing)."""
     global _search
-    if _search is not None:
-        _search.close()
-        _search = None
+    _search = None

@@ -65,11 +65,11 @@ def recall(
 
     results = get_search().search(
         query,
-        search_type="hybrid",
         k=fetch_k,
         filters=filters,
         date_start=since,
         recency_boost=ctx.recency_boost,
+        snippet_tokens=64,  # longer passages are more useful to an agent
     )
 
     if ctx.readable_notebooks:
