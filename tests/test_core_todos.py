@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime, time, timedelta
 
 from nb.core.todos import (
-    ATTACH_PATTERN,
     COLON_LABEL_PATTERN,
     DUE_PATTERN,
     HEADING_PATTERN,
@@ -71,11 +70,6 @@ class TestPatterns:
     def test_tag_pattern(self):
         tags = TAG_PATTERN.findall("Task #urgent #review")
         assert tags == ["urgent", "review"]
-
-    def test_attach_pattern(self):
-        match = ATTACH_PATTERN.match("  @attach: ./docs/file.pdf")
-        assert match is not None
-        assert match.group(1) == "./docs/file.pdf"
 
 
 class TestCleanTodoContent:
@@ -292,37 +286,6 @@ class TestExtractTodos:
         assert len(todos) == 2
         assert todos[0].content == "Real task"
         assert todos[1].content == "Another real task"
-
-    def test_extracts_attachments(self, mock_config, create_note):
-        notes_root = mock_config.notes_root
-
-        content = """\
-# Tasks
-
-- [ ] Task with attachment
-  @attach: ./docs/spec.pdf
-"""
-        note_path = create_note("projects", "test.md", content)
-
-        todos = extract_todos(note_path, notes_root=notes_root)
-
-        assert len(todos) == 1
-        assert len(todos[0].attachments) == 1
-        assert todos[0].attachments[0].path == "./docs/spec.pdf"
-        assert todos[0].attachments[0].type == "file"
-
-    def test_url_attachment(self, mock_config, create_note):
-        notes_root = mock_config.notes_root
-
-        content = """\
-- [ ] Task with URL
-  @attach: https://example.com/doc.pdf
-"""
-        note_path = create_note("projects", "test.md", content)
-
-        todos = extract_todos(note_path, notes_root=notes_root)
-
-        assert todos[0].attachments[0].type == "url"
 
     def test_sets_project_from_notebook(self, mock_config, create_note):
         notes_root = mock_config.notes_root

@@ -41,49 +41,21 @@ def get_notebook_notes(notebook: str, notes_root: Path | None = None) -> list[Pa
         For external notebooks: absolute paths.
 
     """
+    from nb.core.walk import notebook_markdown_files
+
     config = get_config()
     if notes_root is None:
         notes_root = config.notes_root
 
-    # Check if this is an external notebook
     nb_config = config.get_notebook(notebook)
-    if nb_config and nb_config.is_external:
-        notebook_path = nb_config.path
-        if not notebook_path or not notebook_path.exists():
-            return []
-
-        notes = []
-        for md_file in notebook_path.rglob("*.md"):
-            # Skip hidden directories
-            try:
-                rel_parts = md_file.relative_to(notebook_path).parts
-                if any(part.startswith(".") for part in rel_parts):
-                    continue
-            except ValueError:
-                continue
-            # Return absolute paths for external notebooks
-            notes.append(md_file)
-        return sorted(notes)
-
-    # Internal notebook
-    notebook_path = notes_root / notebook
-    if not notebook_path.exists():
-        return []
-
+    root = config.notebook_root(nb_config) if nb_config else notes_root / notebook
     notes = []
-    for md_file in notebook_path.rglob("*.md"):
-        # Skip hidden directories
-        if any(
-            part.startswith(".") for part in md_file.relative_to(notebook_path).parts
-        ):
-            continue
+    for md_file in notebook_markdown_files(root):
         try:
-            relative = md_file.relative_to(notes_root)
-            notes.append(relative)
+            notes.append(md_file.relative_to(notes_root))
         except ValueError:
-            pass
-
-    return sorted(notes)
+            notes.append(md_file)  # notebook outside notes_root: absolute path
+    return notes
 
 
 def get_notebook_notes_with_linked(

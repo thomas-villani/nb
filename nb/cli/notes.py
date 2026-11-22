@@ -43,7 +43,6 @@ def register_note_commands(cli: click.Group) -> None:
     cli.add_command(show_note)
     cli.add_command(new_note)
     cli.add_command(edit_note)
-    cli.add_command(add_to_note)
     cli.add_command(log_to_note)
     cli.add_command(list_notes_cmd)
     cli.add_command(delete_note_cmd)
@@ -692,7 +691,7 @@ def show_note(note_ref: str | None, notebook: str | None) -> None:
 @click.option(
     "--notebook",
     "-n",
-    help="Notebook to create the note in",
+    help="Notebook[/section] for the note (default: the current directory's notebook)",
     shell_complete=complete_notebook,
 )
 @click.option("--title", "-t", help="Title for the note")
@@ -701,96 +700,68 @@ def new_note(
     notebook: str | None,
     title: str | None,
 ) -> None:
-    """Create a new note.
+    """Create a new note in the current notebook.
 
-    PATH is the location for the note. Can be:
-    - A full path: "projects/myproject/ideas"
-    - Just a name: "ideas" (requires --notebook)
-    - Omitted if notebook is date-based (creates today's note)
+    PATH is relative to the notebook (and section, when the current directory or -n
+    names one); `.md` is added if missing. The notebook comes from -n, else the
+    directory you're in, else the default notebook. A leading notebook name in PATH
+    also works ("projects/roadmap").
 
-    The .md extension is added automatically if not present.
+    Without PATH, opens today's note in a date-based notebook.
 
     \b
     Examples:
-      nb new -n daily             # Today's note in daily (date-based)
-      nb new ideas -n projects    # projects/ideas.md
-      nb new projects/roadmap     # projects/roadmap.md
+      nb new ideas                    # ideas.md in the current notebook
+      nb new meeting -n work/clients  # work/clients/meeting.md
+      nb new projects/roadmap         # projects/roadmap.md
     """
+    from nb.cli.utils import get_display_path, resolve_cli_context
+    from nb.core.context import split_notebook_ref
     from nb.core.notebooks import ensure_notebook_note, is_notebook_date_based
 
     config = get_config()
 
-    # If notebook specified but no path, check if it's date-based
-    if notebook and not path:
-        if is_notebook_date_based(notebook):
-            # Create/open today's note in this date-based notebook
-            full_path = ensure_notebook_note(notebook)
-            console.print(
-                f"[green]Opening:[/green] {full_path.relative_to(config.notes_root)}"
-            )
-            open_note(full_path)
-            return
-        else:
-            console.print(f"[yellow]Notebook '{notebook}' is not date-based.[/yellow]")
-            console.print(f"Please provide a note name: nb new <name> -n {notebook}")
-            raise SystemExit(1)
-
-    # If no path and no notebook, show help
     if not path:
-        console.print("[yellow]Usage: nb new <name> --notebook <notebook>[/yellow]")
-        console.print("       nb new -n <date-based-notebook>  # Creates today's note")
-        console.print("\nAvailable notebooks:")
-        for nb in config.notebooks:
-            date_hint = " (date-based)" if nb.date_based else ""
-            console.print(f"  - {nb.name}{date_hint}")
+        if notebook:
+            nb_name = resolve_cli_context(notebook).notebook
+            if is_notebook_date_based(nb_name):
+                full_path = ensure_notebook_note(nb_name)
+                console.print(f"[green]Opening:[/green] {get_display_path(full_path)}")
+                open_note(full_path)
+                return
+        console.print("[yellow]Usage: nb new <name> [-n notebook[/section]][/yellow]")
         raise SystemExit(1)
 
-    note_path = Path(path)
+    # "projects/roadmap" with no -n: the first component names the notebook
+    first, rest = split_notebook_ref(path)
+    if not notebook and rest and config.get_notebook(first) is not None:
+        ctx = resolve_cli_context(first)
+        rel = Path(rest)
+    else:
+        ctx = resolve_cli_context(notebook)
+        rel = Path(path)
 
-    # If notebook specified and path doesn't include a notebook, prepend it
-    if notebook:
-        # Check if notebook exists
-        notebook_names = [nb.name for nb in config.notebooks]
-        if notebook not in notebook_names:
-            console.print(
-                f"[yellow]Warning: '{notebook}' is not a configured notebook.[/yellow]"
-            )
-            console.print(f"Available notebooks: {', '.join(notebook_names)}")
-            # Still allow it - might be intentional
-
-        # If path doesn't already start with the notebook, prepend it
-        if not str(note_path).startswith(notebook):
-            note_path = Path(notebook) / note_path
-
-    # If path doesn't include a notebook dir and none specified, check if it matches a notebook
-    elif len(note_path.parts) == 1:
-        # Single name - could be a notebook name or a note name
-        notebook_names = [nb.name for nb in config.notebooks]
-
-        # If it's a notebook name, probably a mistake
-        if path in notebook_names:
-            console.print(
-                f"[yellow]'{path}' is a notebook name. Did you mean:[/yellow]"
-            )
-            console.print(f"  nb {path}      # Open today's note in {path}")
-            console.print(f"  nb new <name> -n {path}  # Create a note in {path}")
-            raise SystemExit(1)
-
-        # Otherwise, ask which notebook
-        console.print(f"[yellow]No notebook specified for '{path}'.[/yellow]")
-        console.print("Use --notebook/-n to specify, or provide full path:")
-        for nb in config.notebooks:
-            console.print(f"  nb new {path} -n {nb.name}")
+    nb = config.get_notebook(ctx.notebook)
+    if nb is None:
+        console.print(f"[red]Notebook not found: {ctx.notebook}[/red]")
         raise SystemExit(1)
+    base = config.notebook_root(nb)
+    if ctx.section:
+        base = base / ctx.section
+    note_path = base / rel
+    if not note_path.suffix:
+        note_path = note_path.with_suffix(".md")
 
     try:
         full_path = create_note(note_path, title=title)
-        console.print(f"[green]Created:[/green] {note_path}")
+        console.print(f"[green]Created:[/green] {get_display_path(full_path)}")
         open_note(full_path)
     except FileExistsError:
-        console.print(f"[yellow]Note already exists:[/yellow] {note_path}")
+        console.print(
+            f"[yellow]Note already exists:[/yellow] {get_display_path(note_path)}"
+        )
         if click.confirm("Open existing note?", default=True):
-            open_note(config.notes_root / note_path)
+            open_note(note_path)
         else:
             raise SystemExit(1) from None
 
@@ -813,103 +784,6 @@ def edit_note(path: str) -> None:
     open_note(full_path)
 
 
-@click.command("add")
-@click.argument("text", required=False)
-@click.option(
-    "--note",
-    "-N",
-    "target_note",
-    help="Add to specific note (path, alias, or notebook/note format)",
-)
-@click.option(
-    "--notebook",
-    "-n",
-    help="Notebook to search for note (used with --note)",
-)
-@click.option(
-    "--paste",
-    "-p",
-    is_flag=True,
-    help="Read content from clipboard",
-)
-def add_to_note(
-    text: str | None, target_note: str | None, notebook: str | None, paste: bool
-) -> None:
-    """Append content to a note (defaults to today's daily note).
-
-    Accepts text as an argument, from stdin (piped input), or from
-    clipboard (--paste). All sources are combined if multiple are provided.
-
-    \b
-    Examples:
-      nb add "Quick thought"                       # Today's daily note
-      nb add "Note text" --note myproject          # Specific note by name
-      nb add "Note text" --note work/myproject     # Notebook/note format
-      nb add "Note text" --note myproject -n work  # Note in specific notebook
-      nb add "Note text" -N proj                   # Using alias
-
-    \b
-    Clipboard examples:
-      nb add --paste                               # Clipboard to today's note
-      nb add --paste --note work/project           # Clipboard to specific note
-
-    \b
-    Piping examples:
-      echo "random thought" | nb add               # Pipe to today's note
-      cat notes.txt | nb add                       # Pipe file content
-      git diff --stat | nb add --note work/log     # Pipe command output
-    """
-    # Gather content from all sources (clipboard, stdin, argument)
-    parts = []
-
-    if paste:
-        clipboard = get_clipboard_content()
-        if clipboard:
-            parts.append(clipboard)
-        else:
-            console.print("[yellow]Warning: Clipboard is empty.[/yellow]")
-
-    stdin = get_stdin_content()
-    if stdin:
-        parts.append(stdin)
-
-    if text:
-        parts.append(text)
-
-    content = "\n".join(parts).strip() if parts else None
-
-    if not content:
-        console.print("[red]No content provided.[/red]")
-        console.print('[dim]Usage: nb add "text" or nb add --paste[/dim]')
-        raise SystemExit(1)
-
-    if target_note:
-        resolved_path = resolve_note_ref(target_note, notebook=notebook)
-        if not resolved_path:
-            console.print(f"[red]Note not found: {target_note}[/red]")
-            raise SystemExit(1)
-
-        # Append the content
-        with resolved_path.open("a", encoding="utf-8") as f:
-            f.write(f"\n{content}\n")
-
-        console.print(f"[green]Added to {resolved_path.name}[/green]")
-    else:
-        # Default: add to today's daily note
-        if notebook:
-            console.print(
-                "[yellow]Warning: --notebook/-n ignored without --note[/yellow]"
-            )
-
-        dt = date.today()
-        path = ensure_daily_note(dt)
-
-        # Append the content (under today's section in weekly notes)
-        append_to_daily_note(path, content, dt)
-
-        console.print(f"[green]Added to {path.name}[/green]")
-
-
 @click.command("log")
 @click.argument("text", required=False)
 @click.option(
@@ -929,21 +803,30 @@ def add_to_note(
     is_flag=True,
     help="Read content from clipboard",
 )
+@click.option(
+    "--plain",
+    "-P",
+    is_flag=True,
+    help="Append as-is, without a timestamp",
+)
 def log_to_note(
-    text: str | None, target_note: str | None, notebook: str | None, paste: bool
+    text: str | None,
+    target_note: str | None,
+    notebook: str | None,
+    paste: bool,
+    plain: bool,
 ) -> None:
-    """Log timestamped content to a note (defaults to today's daily note).
+    """Append to a note with a timestamp (defaults to today's daily note).
 
-    Prepends a timestamp using configured date_format and time_format.
-    Accepts text as an argument, from stdin (piped input), or from
+    Prepends a timestamp using configured date_format and time_format, unless
+    --plain is given. Accepts text as an argument, from stdin (piped input), or from
     clipboard (--paste). All sources are combined if multiple are provided.
 
     \b
     Examples:
       nb log "Started working on feature X"              # Today's daily note
-      nb log "Meeting notes: discussed roadmap"          # With timestamp
+      nb log --plain "Quick thought"                     # No timestamp
       nb log "Status update" --note work/project         # Specific note
-      nb log "Entry" -N proj                             # Using alias
 
     \b
     Clipboard examples:
@@ -981,10 +864,12 @@ def log_to_note(
         console.print('[dim]Usage: nb log "text" or nb log --paste[/dim]')
         raise SystemExit(1)
 
-    # Prepend timestamp using config formats
-    now = datetime.now()
-    timestamp = now.strftime(f"{config.date_format} {config.time_format}")
-    timestamped_content = f"{timestamp}: {content}"
+    if plain:
+        timestamped_content = content
+    else:
+        now = datetime.now()
+        timestamp = now.strftime(f"{config.date_format} {config.time_format}")
+        timestamped_content = f"{timestamp}: {content}"
 
     if target_note:
         resolved_path = resolve_note_ref(target_note, notebook=notebook)

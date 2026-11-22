@@ -218,7 +218,7 @@ MCP `read` tool, replacing `resolve_note` / `resolve_note_ref` in `nb/cli/utils.
 
 ## AI
 
-- Anthropic only, via the official SDK, imported lazily.
+- Anthropic only, over httpx (the official SDK costs ~2.5 s to import; see Stage 1 notes).
 - Used for: meeting summaries after `nb record` / `nb transcribe`, and optional Raindrop clip summaries.
 - Everything conversational moves to the MCP-connected agent (Claude Code, Claude Desktop).
 
@@ -330,6 +330,38 @@ Carried into later stages:
 - **Sphinx docs** (`docs/source`) still describe removed commands; rewrite once the
   command set settles.
 - An existing `.nb/vectors/` directory is no longer used and can be deleted by hand.
+
+## Stage 2 notes (done 2026-11-21)
+
+- **Registry + manifest**: `config.yaml` maps name -> directory; `.nb.toml` holds `name`,
+  `ignore` and `[[members]]`. A registered notebook without a manifest still works (it just has
+  no members); `nb init` in it writes one. `nb init` next to an unregistered `.nb.toml`
+  re-registers it, which recovers from a lost config.
+- **`nb add` / `nb log --plain`**: `nb add` is now the file command. The old text-append is
+  `nb log --plain` (`nb log` already did the same thing with a timestamp). `nb add "some text"`
+  fails with a hint pointing there.
+- **Members are first-class in the incremental index**: `index_all_notes` (run by `nb todo`)
+  picks up changed member files, so editing `~/repos/vizier/TODO.md` shows up in `nb todo`
+  without `nb index`. Before, linked notes were only rescanned by `nb index`.
+- **Non-markdown members** are converted with all2md at index time and carry no todos.
+  Directory members contribute markdown only; add other files individually.
+- **Ignore rules** (hidden dirs, `node_modules`/`venv`/`build`/..., `.gitignore`, `.nbignore`,
+  manifest `ignore`) apply to scanning, `nb grep` and notebook listings. Only the notebook root's
+  `.gitignore` is read, not nested ones.
+- **Search scope**: `nb search` / `nb grep` search the working directory's notebook, and
+  everything when run outside any notebook (not the default notebook); `--all` widens.
+  `nb new` / `nb add` fall back to the default notebook.
+- **Schema v22**: one flat schema, no migration chain. A version change drops only cache tables;
+  `inbox_items` (Raindrop clip history) and `note_views` survive, so collections without
+  auto-archive aren't re-clipped. Checked against a copy of a real v20 database.
+- **Removed**: `nb link`, the `linked_notes` / `linked_files` / `attachments` / `note_aliases` /
+  `pinned_notes` tables, the `Attachment` model and `@attach:` parsing, `shared`/`subdir`
+  notebook fields.
+- **Deferred**: `todo_exclude` (notebook, section, frontmatter) still filters `nb todo` until
+  stage 4. `nb notebooks create/merge` still exist alongside `nb init`. Weekly mode and nested
+  daily paths remain until stage 3. `nb today` does not use the context yet (stage 3).
+- **Startup**: `nb todo --help` ~340 ms, `nb --version` ~165 ms (stage 1: ~315 / ~150; within
+  noise of each other on this machine).
 
 ## Resolved
 

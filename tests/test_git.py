@@ -60,7 +60,10 @@ def mock_git_config(git_config: Config, monkeypatch: pytest.MonkeyPatch) -> Conf
     config_module.reset_config()
     reset_db()
     monkeypatch.setattr(config_module, "_config", git_config)
-    monkeypatch.setattr(config_module, "get_config", lambda: git_config)
+    monkeypatch.setattr(config_module, "_config", git_config)
+    # Patch load_config, not get_config: modules imported mid-test would
+    # capture a get_config lambda and keep it after the test ends.
+    monkeypatch.setattr(config_module, "load_config", lambda *a, **k: git_config)
     monkeypatch.setattr(cli_utils_module, "get_config", lambda: git_config)
     return git_config
 
@@ -102,7 +105,12 @@ def mock_git_disabled_config(
     config_module.reset_config()
     reset_db()
     monkeypatch.setattr(config_module, "_config", git_disabled_config)
-    monkeypatch.setattr(config_module, "get_config", lambda: git_disabled_config)
+    monkeypatch.setattr(config_module, "_config", git_disabled_config)
+    # Patch load_config, not get_config: modules imported mid-test would
+    # capture a get_config lambda and keep it after the test ends.
+    monkeypatch.setattr(
+        config_module, "load_config", lambda *a, **k: git_disabled_config
+    )
     monkeypatch.setattr(cli_utils_module, "get_config", lambda: git_disabled_config)
     return git_disabled_config
 

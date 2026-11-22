@@ -11,7 +11,6 @@ from nb.config import Config, NotebookConfig
 from nb.index.db import (
     SCHEMA_VERSION,
     Database,
-    apply_migrations,
     get_schema_version,
     init_db,
     rebuild_db,
@@ -21,16 +20,7 @@ from nb.index.db import (
 
 @pytest.fixture
 def mock_config_for_rebuild(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Mock config to prevent rebuild_db from deleting real vector index.
-
-    The rebuild_db function calls get_config() to find the vectors_path
-    and delete it. Without this mock, tests would delete the user's
-    real vector index!
-
-    This patches the get_config function itself (not just _config variable)
-    so that even if reset_config() is called during the test, subsequent
-    calls to get_config() will still return the test config.
-    """
+    """Point get_config() at a temp notes root so nothing touches real data."""
     notes_root = tmp_path / "notes"
     notes_root.mkdir()
     nb_dir = notes_root / ".nb"
@@ -43,7 +33,10 @@ def mock_config_for_rebuild(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     )
 
     config_module.reset_config()
-    monkeypatch.setattr(config_module, "get_config", lambda: cfg)
+    monkeypatch.setattr(config_module, "_config", cfg)
+    # Patch load_config, not get_config: modules imported mid-test would
+    # capture a get_config lambda and keep it after the test ends.
+    monkeypatch.setattr(config_module, "load_config", lambda *a, **k: cfg)
     return cfg
 
 
@@ -192,42 +185,84 @@ class TestSchemaVersion:
             db.close()
 
 
-class TestMigrations:
-    """Tests for migration functions."""
+class TestSchemaReset:
+    """The schema has no migration chain: a version mismatch resets the cache."""
 
-    def test_apply_migrations_from_zero(self, tmp_path: Path):
+    def test_init_from_zero(self, tmp_path: Path):
         db = Database(tmp_path / "test.db")
-
         try:
-            apply_migrations(db)
-
-            # Should be at latest version
-            version = get_schema_version(db)
-            assert version == SCHEMA_VERSION
-
-            # Core tables should exist
-            tables = db.fetchall("SELECT name FROM sqlite_master WHERE type='table'")
-            table_names = [t["name"] for t in tables]
-
-            assert "notes" in table_names
-            assert "todos" in table_names
-            assert "note_tags" in table_names
-            assert "todo_tags" in table_names
+            init_db(db)
+            assert get_schema_version(db) == SCHEMA_VERSION
+            names = {
+                t["name"]
+                for t in db.fetchall(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            assert {"notes", "todos", "note_tags", "todo_tags", "notes_fts"} <= names
+            assert {"inbox_items", "note_views"} <= names
+            assert not names & {"linked_notes", "attachments", "pinned_notes"}
         finally:
             db.close()
 
-    def test_apply_migrations_idempotent(self, tmp_path: Path):
+    def test_init_idempotent(self, tmp_path: Path):
         db = Database(tmp_path / "test.db")
-
         try:
-            apply_migrations(db)
-            version1 = get_schema_version(db)
+            init_db(db)
+            db.execute(
+                "INSERT INTO notes (path, title, notebook, content_hash) VALUES (?, ?, ?, ?)",
+                ("a.md", "A", "projects", "h"),
+            )
+            db.commit()
+            init_db(db)
+            assert db.fetchone("SELECT path FROM notes") is not None
+        finally:
+            db.close()
 
-            # Apply again
-            apply_migrations(db)
-            version2 = get_schema_version(db)
+    def test_old_version_drops_cache_keeps_state(self, tmp_path: Path):
+        """A pre-v22 database loses its cache and legacy tables, not its inbox history."""
+        db = Database(tmp_path / "test.db")
+        try:
+            conn = db.connect()
+            conn.executescript(
+                """
+                CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+                INSERT INTO schema_version VALUES (20);
+                CREATE TABLE notes (path TEXT PRIMARY KEY, title TEXT);
+                INSERT INTO notes VALUES ('old.md', 'Old');
+                CREATE TABLE linked_notes (alias TEXT, path TEXT);
+                INSERT INTO linked_notes VALUES ('x', '/x');
+                CREATE TABLE inbox_items (
+                    id TEXT PRIMARY KEY, source TEXT NOT NULL, url TEXT NOT NULL,
+                    title TEXT, clipped_at TEXT, note_path TEXT, archived INTEGER,
+                    skipped INTEGER, created_at TEXT NOT NULL
+                );
+                INSERT INTO inbox_items (id, source, url, created_at)
+                VALUES ('r1', 'raindrop', 'https://example.com', '2026-01-01');
+                """
+            )
+            init_db(db)
 
-            assert version1 == version2
+            assert get_schema_version(db) == SCHEMA_VERSION
+            assert db.fetchone("SELECT * FROM notes") is None
+            names = {
+                t["name"]
+                for t in db.fetchall(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            assert "linked_notes" not in names
+            row = db.fetchone("SELECT id, collection_name FROM inbox_items")
+            assert row["id"] == "r1"  # state survived
+            assert row["collection_name"] is None  # missing column was added
+            # The rebuilt notes table is searchable
+            db.execute(
+                "INSERT INTO notes (path, title, content) VALUES ('n.md', 'Fresh', 'body')"
+            )
+            hits = db.fetchall(
+                "SELECT rowid FROM notes_fts WHERE notes_fts MATCH 'fresh'"
+            )
+            assert len(hits) == 1
         finally:
             db.close()
 
@@ -282,10 +317,7 @@ class TestRebuildDb:
     """Tests for rebuild_db function."""
 
     def test_clears_and_recreates(self, tmp_path: Path, mock_config_for_rebuild):
-        """Test that rebuild_db clears data and recreates tables.
-
-        Uses mock_config_for_rebuild to prevent deleting real vector index.
-        """
+        """Test that rebuild_db clears data and recreates tables."""
         db = Database(tmp_path / "test.db")
 
         try:
@@ -313,11 +345,22 @@ class TestRebuildDb:
         finally:
             db.close()
 
-    def test_schema_version_reset(self, tmp_path: Path, mock_config_for_rebuild):
-        """Test that rebuild_db resets schema version.
+    def test_keeps_inbox_history(self, tmp_path: Path, mock_config_for_rebuild):
+        db = Database(tmp_path / "test.db")
+        try:
+            init_db(db)
+            db.execute(
+                "INSERT INTO inbox_items (id, source, url, created_at) VALUES (?, ?, ?, ?)",
+                ("r1", "raindrop", "https://example.com", "2026-01-01"),
+            )
+            db.commit()
+            rebuild_db(db)
+            assert db.fetchone("SELECT id FROM inbox_items")["id"] == "r1"
+        finally:
+            db.close()
 
-        Uses mock_config_for_rebuild to prevent deleting real vector index.
-        """
+    def test_schema_version_reset(self, tmp_path: Path, mock_config_for_rebuild):
+        """Test that rebuild_db resets schema version."""
         db = Database(tmp_path / "test.db")
 
         try:

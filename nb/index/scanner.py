@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import fnmatch
+import hashlib
 import logging
 import threading
 from collections.abc import Callable
@@ -15,9 +15,16 @@ from typing import TYPE_CHECKING
 from nb.config import get_config
 
 if TYPE_CHECKING:
+    from nb.config import LinkedNoteConfig
     from nb.models import Note
 from nb.core.note_parser import get_note
 from nb.core.todos import extract_todos, normalize_due_dates_in_file
+from nb.core.walk import (
+    compile_patterns,
+    ignore_spec_for,
+    read_patterns,
+    walk_markdown,
+)
 from nb.index.db import Database, get_db
 from nb.index.todos_repo import (
     delete_todos_for_source,
@@ -262,122 +269,90 @@ def _get_thread_db() -> Database:
 
 
 def load_nbignore(notes_root: Path) -> list[str]:
-    """Load ignore patterns from .nbignore file.
-
-    The .nbignore file uses fnmatch-style patterns (similar to .gitignore but simpler).
-    Each line is a pattern, blank lines and lines starting with # are ignored.
-
-    Example .nbignore:
-        # Ignore archive folders
-        archive
-        old_*
-        temp/
-    """
-    ignore_file = notes_root / ".nbignore"
-    if not ignore_file.exists():
-        return []
-
-    patterns = []
-    try:
-        for line in ignore_file.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            # Skip empty lines and comments
-            if line and not line.startswith("#"):
-                patterns.append(line)
-    except Exception as e:
-        _logger.debug("Could not read .nbignore file %s: %s", ignore_file, e)
-    return patterns
+    """Ignore patterns from ROOT/.nbignore (gitignore syntax)."""
+    return read_patterns(notes_root / ".nbignore")
 
 
 def should_ignore(path: Path, patterns: list[str], notes_root: Path) -> bool:
-    """Check if a path matches any ignore pattern.
-
-    Args:
-        path: Absolute path to the file
-        patterns: List of fnmatch patterns from .nbignore
-        notes_root: The notes root directory
-
-    Returns:
-        True if the path should be ignored
-    """
-    if not patterns:
+    """Whether PATH (absolute) matches PATTERNS, which are relative to NOTES_ROOT."""
+    spec = compile_patterns(patterns)
+    if spec is None:
         return False
-
     try:
-        rel_path = path.relative_to(notes_root)
+        rel = path.relative_to(notes_root).as_posix()
     except ValueError:
         return False
-
-    rel_str = str(rel_path).replace("\\", "/")
-
-    for pattern in patterns:
-        # Match against full relative path
-        if fnmatch.fnmatch(rel_str, pattern):
-            return True
-        # Match with wildcard prefix for nested matches
-        if fnmatch.fnmatch(rel_str, f"*/{pattern}"):
-            return True
-        if fnmatch.fnmatch(rel_str, f"**/{pattern}"):
-            return True
-        # Check if any path component matches the pattern
-        for part in rel_path.parts:
-            if fnmatch.fnmatch(part, pattern):
-                return True
-    return False
+    return spec.match_file(rel)
 
 
 def scan_notes(notes_root: Path | None = None) -> list[Path]:
-    """Find all markdown files in the notes root and external notebooks.
+    """Native markdown files: everything under notes_root plus each notebook directory.
 
-    Excludes:
-    - Hidden directories (starting with .)
-    - Hidden files (starting with .)
-    - Files/directories matching patterns in .nbignore
+    Skips hidden files and directories, build/dependency directories, and whatever the
+    owning directory's `.gitignore`, `.nbignore` or manifest `ignore` list excludes.
+    Reference members (`nb add`) are not included; see scan_member_files.
     """
-    if notes_root is None:
-        notes_root = get_config().notes_root
-
-    notes = []
-
-    # Load .nbignore patterns
-    ignore_patterns = load_nbignore(notes_root)
-
-    # Scan notes_root
-    if notes_root.exists():
-        for md_file in notes_root.rglob("*.md"):
-            rel_parts = md_file.relative_to(notes_root).parts
-            # Skip hidden directories and hidden files (starting with .)
-            if any(part.startswith(".") for part in rel_parts):
-                continue
-            # Skip files matching .nbignore patterns
-            if should_ignore(md_file, ignore_patterns, notes_root):
-                continue
-            notes.append(md_file)
-
-    # Scan external notebooks
     config = get_config()
-    for nb in config.external_notebooks():
-        if nb.path and nb.path.exists():
-            # Load .nbignore for external notebook if present
-            ext_ignore_patterns = load_nbignore(nb.path)
-            for md_file in nb.path.rglob("*.md"):
-                # Skip hidden directories and hidden files
-                try:
-                    rel_parts = md_file.relative_to(nb.path).parts
-                    if any(part.startswith(".") for part in rel_parts):
-                        continue
-                    # Skip files matching .nbignore patterns
-                    if should_ignore(md_file, ext_ignore_patterns, nb.path):
-                        continue
-                except ValueError:
-                    continue
-                notes.append(md_file)
+    if notes_root is None:
+        notes_root = config.notes_root
 
-    return sorted(notes)
+    files: set[Path] = set()
+    if notes_root.exists():
+        files.update(walk_markdown(notes_root, ignore_spec_for(notes_root)))
+
+    for nb in config.notebooks:
+        root = config.notebook_root(nb)
+        if not root.exists():
+            continue
+        spec = ignore_spec_for(root)
+        try:
+            root.relative_to(notes_root)
+            inside = True
+        except ValueError:
+            inside = False
+        if not inside:
+            files.update(walk_markdown(root, spec))
+        elif spec is not None:
+            # Already walked from notes_root; apply this notebook's own ignores
+            for f in [f for f in files if root in f.parents]:
+                if spec.match_file(f.relative_to(root).as_posix()):
+                    files.discard(f)
+
+    return sorted(files)
+
+
+def scan_member_files(
+    notebook: str | None = None,
+) -> list[tuple[Path, LinkedNoteConfig]]:
+    """Files contributed by reference members, with the member they come from."""
+    from nb.core.links import list_linked_notes, scan_linked_note_files
+
+    result = []
+    seen: set[Path] = set()
+    for linked in list_linked_notes():
+        if notebook and linked.notebook != notebook:
+            continue
+        for f in scan_linked_note_files(linked):
+            if f not in seen:
+                seen.add(f)
+                result.append((f, linked))
+    return result
+
+
+def db_path(path: Path, notes_root: Path) -> str:
+    """How a file's path is stored in the index: relative to notes_root when under it."""
+    try:
+        return normalize_path(path.relative_to(notes_root))
+    except ValueError:
+        return normalize_path(path)
 
 
 def get_file_hash(path: Path) -> str:
-    """Compute content hash for a file."""
+    """Compute content hash for a file (raw bytes for non-text formats)."""
+    from nb.core.links import TEXT_SUFFIXES
+
+    if path.suffix.lower() not in TEXT_SUFFIXES:
+        return hashlib.sha256(path.read_bytes()).hexdigest()[:8]
     content = path.read_text(encoding="utf-8")
     return make_note_hash(content)
 
@@ -396,21 +371,13 @@ def needs_reindex(path: Path, notes_root: Path | None = None) -> bool:
     if notes_root is None:
         notes_root = get_config().notes_root
 
-    try:
-        relative = path.relative_to(notes_root)
-    except ValueError:
-        relative = path
-
-    # Get current file mtime
-    # try:
-    #     _current_mtime = path.stat().st_mtime
-    # except OSError:
-    #     return True  # File doesn't exist or can't be read
+    if not path.is_absolute():
+        path = notes_root / path
 
     db = get_db()
     row = db.fetchone(
         "SELECT mtime, content_hash FROM notes WHERE path = ?",
-        (normalize_path(relative),),
+        (db_path(path, notes_root),),
     )
 
     if not row:
@@ -479,26 +446,28 @@ def count_files_to_index(
     if notes_root is None:
         notes_root = config.notes_root
 
-    note_files = scan_notes(notes_root)
-
-    # Filter to specific notebook if requested
-    if notebook:
-        notebook_config = config.get_notebook(notebook)
-        if notebook_config:
-            if notebook_config.path:
-                notebook_path = notebook_config.path
-            else:
-                notebook_path = notes_root / notebook
-            note_files = [
-                f
-                for f in note_files
-                if notebook_path in f.parents or f.parent == notebook_path
-            ]
+    note_files = _native_files(config, notes_root, notebook)
+    member_files = [f for f, _ in scan_member_files(notebook)]
+    all_files = note_files + member_files
 
     if force:
-        return len(note_files)
+        return len(all_files)
 
-    return len([path for path in note_files if needs_reindex(path, notes_root)])
+    return len([path for path in all_files if needs_reindex(path, notes_root)])
+
+
+def _native_files(config, notes_root: Path, notebook: str | None) -> list[Path]:
+    note_files = scan_notes(notes_root)
+    if notebook:
+        nb = config.get_notebook(notebook)
+        if nb is None:
+            return []
+        note_files = [
+            f
+            for f in note_files
+            if (owner := config.notebook_for_path(f)) and owner[0].name == notebook
+        ]
+    return note_files
 
 
 def index_all_notes(
@@ -526,23 +495,28 @@ def index_all_notes(
     if notes_root is None:
         notes_root = config.notes_root
 
-    note_files = scan_notes(notes_root)
+    note_files = _native_files(config, notes_root, notebook)
 
-    # Filter to specific notebook if requested
-    if notebook:
-        notebook_config = config.get_notebook(notebook)
-        if notebook_config:
-            if notebook_config.path:
-                # External notebook - filter by its path
-                notebook_path = notebook_config.path
-            else:
-                # Internal notebook - filter by notebook directory
-                notebook_path = notes_root / notebook
-            note_files = [
-                f
-                for f in note_files
-                if notebook_path in f.parents or f.parent == notebook_path
-            ]
+    # Reference members are few and usually small; index them sequentially
+    member_count = 0
+    native = set(note_files)
+    for path, linked in scan_member_files(notebook):
+        if path in native or not (force or needs_reindex(path, notes_root)):
+            continue
+        try:
+            index_linked_note(
+                path,
+                notebook=linked.notebook,
+                alias=linked.alias,
+                notes_root=notes_root,
+                sync=linked.sync,
+                section=linked.section,
+            )
+            member_count += 1
+            if on_progress:
+                on_progress(1)
+        except Exception as e:
+            _logger.warning("Failed to index %s: %s", path, e)
 
     # Filter to files that need reindexing
     files_to_index = [
@@ -550,7 +524,7 @@ def index_all_notes(
     ]
 
     if not files_to_index:
-        return 0
+        return member_count
 
     # Small batches: sequential (thread setup isn't worth it)
     if len(files_to_index) <= 3:
@@ -563,10 +537,10 @@ def index_all_notes(
                     on_progress(1)  # Advance by 1 (not cumulative count)
             except Exception as e:
                 _logger.warning("Failed to index note %s: %s", path, e)
-        return count
+        return count + member_count
 
     # Parallel processing for larger batches
-    count = 0
+    count = member_count
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = {
             executor.submit(index_note_threadsafe, path, notes_root): path
@@ -645,90 +619,16 @@ def index_todos_from_file(path: Path, notes_root: Path | None = None) -> int:
     return len(todos)
 
 
-def scan_linked_files() -> int:
-    """Scan all linked external todo files and index their todos.
-
-    Returns the number of todos indexed.
-    """
-    from nb.core.links import list_linked_files
-
-    linked_files = list_linked_files()
-    total_todos = 0
-
-    for linked in linked_files:
-        if not linked.path.exists():
-            continue
-
-        # Preserve dates before deleting
-        preserved_dates = get_todo_dates_for_source(linked.path)
-
-        # Delete existing todos for this linked file
-        delete_todos_for_source(linked.path)
-
-        # Normalize relative due dates if sync is enabled
-        if linked.sync:
-            normalize_due_dates_in_file(linked.path)
-
-        # Extract and index todos (batch for performance)
-        todos = extract_todos(
-            linked.path,
-            source_type="linked",
-            notes_root=get_config().notes_root,
-            external=True,
-            alias=linked.alias,
-        )
-
-        upsert_todos_batch(todos, preserved_dates=preserved_dates)
-        total_todos += len(todos)
-
-    return total_todos
-
-
-def index_linked_file(path: Path, alias: str | None = None) -> int:
-    """Index todos from a single linked external file.
-
-    Args:
-        path: Path to the linked file.
-        alias: Optional alias for the file.
-
-    Returns:
-        Number of todos indexed.
-
-    """
-    if not path.exists():
-        return 0
-
-    # Preserve dates before deleting
-    preserved_dates = get_todo_dates_for_source(path)
-
-    # Delete existing todos for this file
-    delete_todos_for_source(path)
-
-    # Extract and index todos (batch for performance)
-    todos = extract_todos(
-        path,
-        source_type="linked",
-        notes_root=get_config().notes_root,
-        external=True,
-        alias=alias,
-    )
-
-    upsert_todos_batch(todos, preserved_dates=preserved_dates)
-
-    return len(todos)
-
-
 def remove_deleted_notes(
     notes_root: Path | None = None, notebook: str | None = None
 ) -> int:
-    """Remove notes from the database that no longer exist on disk.
+    """Remove index entries whose file is gone, or whose member was removed.
 
     Also removes associated todos (the FTS index follows via triggers).
 
     Args:
         notes_root: Root path for notes. Defaults to config.notes_root.
-        notebook: Optional notebook name to limit cleanup to. If provided, only
-            notes within that notebook's directory are checked.
+        notebook: Optional notebook name to limit cleanup to.
 
     Returns the number of notes removed.
     """
@@ -737,54 +637,27 @@ def remove_deleted_notes(
         notes_root = config.notes_root
 
     db = get_db()
-
-    # Build query to select internal notes, optionally filtered by notebook
     if notebook:
-        notebook_config = config.get_notebook(notebook)
-        if notebook_config:
-            if notebook_config.path:
-                # External notebook - external=1 in db, path is absolute
-                rows = db.fetchall(
-                    "SELECT path, external FROM notes WHERE external = 1 AND source_alias = ?",
-                    (notebook,),
-                )
-                # For external notebooks, path is absolute
-                check_root = Path()  # Use path as-is
-            else:
-                # Internal notebook - filter by path prefix
-                notebook_prefix = f"{notebook}/"
-                rows = db.fetchall(
-                    "SELECT path, external FROM notes WHERE (external IS NULL OR external = 0) "
-                    "AND (path LIKE ? OR path LIKE ?)",
-                    (f"{notebook_prefix}%", f"{notebook}\\%"),
-                )
-                check_root = notes_root
-        else:
-            # Invalid notebook name, nothing to remove
+        if config.get_notebook(notebook) is None:
             return 0
-    else:
-        # Only check internal notes (external=0 or NULL)
         rows = db.fetchall(
-            "SELECT path, external FROM notes WHERE external IS NULL OR external = 0"
+            "SELECT path, external FROM notes WHERE notebook = ?", (notebook,)
         )
-        check_root = notes_root
+    else:
+        rows = db.fetchall("SELECT path, external FROM notes")
 
+    member_paths: set[str] | None = None
     removed = 0
-    removed_paths = []
-
     for row in rows:
-        if notebook and notebook_config and notebook_config.path:
-            # External notebook: path is absolute
-            full_path = Path(row["path"])
-        else:
-            full_path = check_root / row["path"]
-
-        if not full_path.exists():
-            # Delete todos for this note first
+        full_path = notes_root / row["path"]  # absolute paths stay absolute
+        gone = not full_path.exists()
+        if not gone and row["external"]:
+            if member_paths is None:
+                member_paths = {db_path(f, notes_root) for f, _ in scan_member_files()}
+            gone = row["path"] not in member_paths
+        if gone:
             delete_todos_for_source(full_path)
-            # Then delete the note
             db.execute("DELETE FROM notes WHERE path = ?", (row["path"],))
-            removed_paths.append(row["path"])
             removed += 1
 
     if removed:
@@ -820,6 +693,12 @@ def index_linked_note(
     """
     if notes_root is None:
         notes_root = get_config().notes_root
+
+    from nb.core.links import TEXT_SUFFIXES
+
+    if path.suffix.lower() not in TEXT_SUFFIXES:
+        _index_converted_member(path, notebook, alias, notes_root, section)
+        return
 
     note = get_note(path, notes_root)
     if not note:
@@ -879,9 +758,7 @@ def index_linked_note(
 
     db = get_db()
 
-    # Use normalized path as the unique identifier for external notes
-    # This ensures consistency with how todos store source_path
-    note_path = normalize_path(path)
+    note_path = db_path(path, notes_root)
     note_id = make_note_id(path)
 
     # Upsert note with external flag and todo_exclude
@@ -960,110 +837,71 @@ def index_linked_note(
     upsert_todos_batch(todos, preserved_dates=preserved_dates)
 
 
-def scan_linked_notes(
-    notebook_filter: str | None = None,
-    on_progress: Callable[[int], None] | None = None,
-) -> int:
-    """Scan all linked external note files/directories and index them.
+def _index_converted_member(
+    path: Path, notebook: str, alias: str, notes_root: Path, section: str | None
+) -> None:
+    """Index a non-markdown member (PDF, DOCX, ...) from its all2md conversion.
 
-    Args:
-        notebook_filter: If specified, only scan linked notes for this notebook.
-        on_progress: Optional callback called after each note is indexed.
-            The callback receives the number of notes indexed so far.
-
-    Returns the number of notes indexed.
+    Only the extracted text goes into the index; nothing is written next to the source.
+    Converted documents carry no todos.
     """
-    from nb.core.links import list_linked_notes, scan_linked_note_files
+    from nb.utils.convert import to_markdown_text
 
-    linked_notes = list_linked_notes()
-    total_notes = 0
-
-    for linked in linked_notes:
-        if not linked.path.exists():
-            continue
-
-        notebook = linked.notebook
-
-        # Filter by notebook if specified
-        if notebook_filter and notebook != notebook_filter:
-            continue
-
-        # Get all files from this linked source
-        files = scan_linked_note_files(linked)
-
-        for file_path in files:
-            index_linked_note(
-                file_path,
-                notebook=notebook,
-                alias=linked.alias,
-                todo_exclude=linked.todo_exclude,
-                sync=linked.sync,
-                section=linked.section,
-            )
-            total_notes += 1
-            if on_progress:
-                on_progress(1)  # Advance by 1 (not cumulative count)
-
-    return total_notes
-
-
-def count_linked_notes(notebook_filter: str | None = None) -> int:
-    """Count the number of linked notes that would be scanned.
-
-    Args:
-        notebook_filter: If specified, only count linked notes for this notebook.
-
-    Returns:
-        Total number of linked note files.
-    """
-    from nb.core.links import list_linked_notes, scan_linked_note_files
-
-    linked_notes = list_linked_notes()
-    total = 0
-
-    for linked in linked_notes:
-        if not linked.path.exists():
-            continue
-
-        notebook = linked.notebook
-        if notebook_filter and notebook != notebook_filter:
-            continue
-
-        files = scan_linked_note_files(linked)
-        total += len(files)
-
-    return total
+    content = to_markdown_text(path)
+    if content is None:
+        return
+    try:
+        mtime: float | None = path.stat().st_mtime
+    except OSError:
+        mtime = None
+    note_path = db_path(path, notes_root)
+    db = get_db()
+    db.execute(
+        """
+        INSERT OR REPLACE INTO notes
+        (id, path, title, date, notebook, content_hash, content, mtime, external, source_alias, todo_exclude, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0, ?)
+        """,
+        (
+            make_note_id(path),
+            note_path,
+            path.stem,
+            datetime.fromtimestamp(mtime).date().isoformat() if mtime else None,
+            notebook,
+            get_file_hash(path),
+            content,
+            mtime,
+            alias,
+            datetime.now().isoformat(),
+        ),
+    )
+    db.execute("DELETE FROM note_tags WHERE note_path = ?", (note_path,))
+    db.execute("DELETE FROM note_links WHERE source_path = ?", (note_path,))
+    db.execute("DELETE FROM note_sections WHERE note_path = ?", (note_path,))
+    if section:
+        db.execute(
+            "INSERT INTO note_sections (note_path, section, depth) VALUES (?, ?, 0)",
+            (note_path, section),
+        )
+    db.commit()
 
 
-def index_single_linked_note(alias: str) -> int:
-    """Index notes from a single linked note source.
-
-    Args:
-        alias: Alias of the linked note.
-
-    Returns:
-        Number of notes indexed.
-
-    """
+def index_single_linked_note(alias: str, notebook: str | None = None) -> int:
+    """Index the files of one member and return how many there were."""
     from nb.core.links import get_linked_note, scan_linked_note_files
 
-    linked = get_linked_note(alias)
+    linked = get_linked_note(alias, notebook=notebook)
     if not linked or not linked.path.exists():
         return 0
-
     files = scan_linked_note_files(linked)
-    notebook = linked.notebook
-
     for file_path in files:
         index_linked_note(
             file_path,
-            notebook=notebook,
+            notebook=linked.notebook,
             alias=linked.alias,
-            todo_exclude=linked.todo_exclude,
             sync=linked.sync,
             section=linked.section,
         )
-
     return len(files)
 
 
@@ -1078,18 +916,10 @@ def remove_linked_note_from_index(alias: str) -> int:
 
     """
     db = get_db()
-
-    # Remove notes from database
     cursor = db.execute(
-        "DELETE FROM notes WHERE source_alias = ?",
-        (alias,),
+        "DELETE FROM notes WHERE external = 1 AND source_alias = ?", (alias,)
     )
-
-    # Also remove todos from this linked source
-    db.execute(
-        "DELETE FROM todos WHERE source_alias = ?",
-        (alias,),
-    )
+    db.execute("DELETE FROM todos WHERE source_alias = ?", (alias,))
 
     db.commit()
 

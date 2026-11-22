@@ -194,31 +194,33 @@ class TestSearchCommand:
         assert result.exit_code == 0
 
 
-class TestAddCommand:
-    """Tests for add command (append to notes)."""
+class TestLogPlainCommand:
+    """`nb log --plain` appends text without a timestamp (formerly `nb add`)."""
 
-    def test_add_to_today(self, cli_runner: CliRunner, mock_cli_config: Config):
+    def test_log_plain_to_today(self, cli_runner: CliRunner, mock_cli_config: Config):
         """Default: add to today's daily note."""
-        result = cli_runner.invoke(cli, ["add", "Some quick note content"])
+        result = cli_runner.invoke(cli, ["log", "--plain", "Some quick note content"])
 
         assert result.exit_code == 0
 
-    def test_add_to_specific_note(self, cli_runner: CliRunner, mock_cli_config: Config):
+    def test_log_plain_to_specific_note(
+        self, cli_runner: CliRunner, mock_cli_config: Config
+    ):
         """Add to specific note with --note."""
         notes_root = mock_cli_config.notes_root
         note_path = notes_root / "projects" / "myproject.md"
         note_path.write_text("# My Project\n\nSome content.\n")
 
         result = cli_runner.invoke(
-            cli, ["add", "New line of text", "--note", "myproject"]
+            cli, ["log", "--plain", "New line of text", "--note", "myproject"]
         )
 
         assert result.exit_code == 0
-        assert "Added to myproject.md" in result.output
+        assert "Logged to myproject.md" in result.output
         content = note_path.read_text()
-        assert "New line of text" in content
+        assert "\nNew line of text\n" in content  # no timestamp prefix
 
-    def test_add_to_note_with_notebook_prefix(
+    def test_log_plain_to_note_with_notebook_prefix(
         self, cli_runner: CliRunner, mock_cli_config: Config
     ):
         """Add to note using notebook/note format."""
@@ -227,15 +229,15 @@ class TestAddCommand:
         note_path.write_text("# Tasks\n")
 
         result = cli_runner.invoke(
-            cli, ["add", "Important task", "--note", "work/tasks"]
+            cli, ["log", "--plain", "Important task", "--note", "work/tasks"]
         )
 
         assert result.exit_code == 0
-        assert "Added to tasks.md" in result.output
+        assert "Logged to tasks.md" in result.output
         content = note_path.read_text()
         assert "Important task" in content
 
-    def test_add_to_note_with_notebook_option(
+    def test_log_plain_to_note_with_notebook_option(
         self, cli_runner: CliRunner, mock_cli_config: Config
     ):
         """Add to note using --note and --notebook separately."""
@@ -244,26 +246,30 @@ class TestAddCommand:
         note_path.write_text("# Meetings\n")
 
         result = cli_runner.invoke(
-            cli, ["add", "Meeting note", "--note", "meetings", "-n", "work"]
+            cli, ["log", "--plain", "Meeting note", "--note", "meetings", "-n", "work"]
         )
 
         assert result.exit_code == 0
-        assert "Added to meetings.md" in result.output
+        assert "Logged to meetings.md" in result.output
         content = note_path.read_text()
         assert "Meeting note" in content
 
-    def test_add_note_not_found(self, cli_runner: CliRunner, mock_cli_config: Config):
+    def test_log_plain_note_not_found(
+        self, cli_runner: CliRunner, mock_cli_config: Config
+    ):
         """Error when note doesn't exist."""
-        result = cli_runner.invoke(cli, ["add", "Some text", "--note", "nonexistent"])
+        result = cli_runner.invoke(
+            cli, ["log", "--plain", "Some text", "--note", "nonexistent"]
+        )
 
         assert result.exit_code == 1
         assert "Note not found" in result.output
 
-    def test_add_notebook_ignored_without_note(
+    def test_log_plain_notebook_ignored_without_note(
         self, cli_runner: CliRunner, mock_cli_config: Config
     ):
         """Warning when --notebook used without --note."""
-        result = cli_runner.invoke(cli, ["add", "Some text", "-n", "work"])
+        result = cli_runner.invoke(cli, ["log", "--plain", "Some text", "-n", "work"])
 
         # Should still succeed (adds to daily)
         assert result.exit_code == 0

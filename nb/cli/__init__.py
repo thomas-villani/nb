@@ -20,7 +20,6 @@ from nb import __version__
 LAZY_COMMANDS: dict[str, tuple[str, str]] = {
     **dict.fromkeys(
         (
-            "add",
             "cp",
             "delete",
             "edit",
@@ -52,8 +51,10 @@ LAZY_COMMANDS: dict[str, tuple[str, str]] = {
     "config": ("nb.cli.config_cmd", "register_config_commands"),
     "git": ("nb.cli.git", "register_git_commands"),
     "inbox": ("nb.cli.inbox", "register_inbox_commands"),
-    "link": ("nb.cli.links", "register_link_commands"),
     "notebooks": ("nb.cli.notebooks", "register_notebook_commands"),
+    **dict.fromkeys(
+        ("init", "add", "remove"), ("nb.cli.project", "register_project_commands")
+    ),
     "quickcapture": ("nb.quickcapture.cli", "register_quickcapture_commands"),
     "record": ("nb.cli.record", "register_record_commands"),
     "tags": ("nb.cli.tags", "register_tags_commands"),

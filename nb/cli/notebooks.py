@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import click
 from rich.table import Table
 
@@ -28,74 +30,63 @@ def notebooks_cmd(ctx: click.Context, verbose: bool) -> None:
         _list_notebooks(verbose)
 
 
-def _list_notebooks(verbose: bool = False) -> None:
-    """List all notebooks."""
-    config = get_config()
-    nbs = config.notebooks
+def _display_path(path: Path) -> str:
+    try:
+        return "~/" + path.relative_to(Path.home()).as_posix()
+    except ValueError:
+        return path.as_posix()
 
-    if not nbs:
-        console.print("[dim]No notebooks found.[/dim]")
+
+def _list_notebooks(verbose: bool = False) -> None:
+    """List registered notebooks with their directory and reference members."""
+    from nb.core.context import context_from_path
+    from nb.core.manifest import load_manifest
+
+    config = get_config()
+    if not config.notebooks:
+        console.print(
+            "[dim]No notebooks yet. Run 'nb init' in a project directory.[/dim]"
+        )
         return
 
+    here = context_from_path(Path.cwd(), config)
+    default = config.effective_default_notebook()
+
+    table = Table(show_header=True, box=None, pad_edge=False)
+    table.add_column("")
+    table.add_column("Notebook")
+    table.add_column("Path")
+    table.add_column("Members", justify="right")
     if verbose:
-        table = Table(show_header=True)
-        table.add_column("Notebook")
-        table.add_column("Type")
         table.add_column("Notes", justify="right")
-        table.add_column("Path")
+    table.add_column("")
 
-        for nb in nbs:
-            nb_path = config.get_notebook_path(nb.name)
-            if nb_path and nb_path.exists():
-                notes = get_notebook_notes(nb.name)
-                note_count = str(len(notes))
-            else:
-                note_count = "[dim]-[/dim]"
+    for nb in config.notebooks:
+        root = config.notebook_root(nb)
+        manifest = load_manifest(root)
+        members = len(manifest.members) if manifest else 0
+        marker = "[green]*[/green]" if here and here.notebook == nb.name else ""
+        tags = []
+        if nb.name == default:
+            tags.append("default")
+        if nb.date_mode != "none":
+            tags.append(nb.date_mode)
+        if not root.exists():
+            tags.append("[red]missing[/red]")
+        row = [
+            marker,
+            nb.name,
+            _display_path(root),
+            str(members) if members else "[dim]-[/dim]",
+        ]
+        if verbose:
+            row.append(str(len(get_notebook_notes(nb.name))) if root.exists() else "-")
+        row.append(f"[dim]{', '.join(tags)}[/dim]")
+        table.add_row(*row)
 
-            nb_type_parts = []
-            if nb.date_mode == "daily":
-                nb_type_parts.append("daily")
-            elif nb.date_mode == "weekly":
-                nb_type_parts.append("weekly")
-            if nb.todo_exclude:
-                nb_type_parts.append("excl")
-            if nb.is_external:
-                nb_type_parts.append("ext")
-            nb_type = ", ".join(nb_type_parts) if nb_type_parts else "-"
-
-            path_display = str(nb.path) if nb.is_external else f"~/notes/{nb.name}"
-            table.add_row(nb.name, nb_type, note_count, path_display)
-
-            # Show sections under the notebook
-            for sec in nb.sections:
-                sec_type_parts = ["section"]
-                if sec.todo_exclude:
-                    sec_type_parts.append("excl")
-                sec_type = ", ".join(sec_type_parts)
-                sec_path = f"~/notes/{nb.name}/{sec.name}"
-                table.add_row(
-                    f"  [dim]{sec.name}[/dim]",
-                    f"[dim]{sec_type}[/dim]",
-                    "[dim]-[/dim]",
-                    f"[dim]{sec_path}[/dim]",
-                )
-
-        console.print(table)
-    else:
-        for nb in nbs:
-            suffix = ""
-            if nb.is_external:
-                suffix = f" [dim](external: {nb.path})[/dim]"
-            elif nb.date_mode == "weekly":
-                suffix = " [dim](weekly)[/dim]"
-            elif nb.date_mode == "daily":
-                suffix = " [dim](daily)[/dim]"
-            console.print(f"{nb.name}{suffix}")
-
-            # Show sections under the notebook
-            for sec in nb.sections:
-                sec_suffix = " [dim](todo excluded)[/dim]" if sec.todo_exclude else ""
-                console.print(f"  [dim]{sec.name}{sec_suffix}[/dim]")
+    console.print(table)
+    if here:
+        console.print(f"[dim]* current directory: {here.label}[/dim]")
 
 
 @notebooks_cmd.command("list")

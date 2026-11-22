@@ -71,16 +71,3 @@ def make_note_id(path: Path) -> str:
     """
     normalized = normalize_path(path)
     return hash_content(normalized)
-
-
-def make_attachment_id(path: str, parent_type: str, parent_id: str) -> str:
-    """Generate a stable ID for an attachment.
-
-    Args:
-        path: Path or URL of the attachment
-        parent_type: "note" or "todo"
-        parent_id: ID of the parent note or todo
-
-    """
-    combined = f"{parent_type}:{parent_id}:{path}"
-    return hash_content(combined)

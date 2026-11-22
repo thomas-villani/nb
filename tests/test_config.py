@@ -11,7 +11,6 @@ from nb import config as config_module
 from nb.config import (
     Config,
     LinkedNoteConfig,
-    LinkedTodoConfig,
     LLMConfig,
     LLMModelConfig,
     NotebookConfig,
@@ -53,24 +52,6 @@ class TestNotebookConfig:
         nb = NotebookConfig(name="personal", todo_exclude=True)
 
         assert nb.todo_exclude is True
-
-
-class TestLinkedTodoConfig:
-    """Tests for LinkedTodoConfig dataclass."""
-
-    def test_basic(self):
-        linked = LinkedTodoConfig(path=Path("/project/TODO.md"), alias="project")
-
-        assert linked.path == Path("/project/TODO.md")
-        assert linked.alias == "project"
-        assert linked.sync is True
-
-    def test_no_sync(self):
-        linked = LinkedTodoConfig(
-            path=Path("/project/TODO.md"), alias="project", sync=False
-        )
-
-        assert linked.sync is False
 
 
 class TestLinkedNoteConfig:

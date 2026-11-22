@@ -57,18 +57,6 @@ class TodoStatus(Enum):
 
 
 @dataclass
-class Attachment:
-    """An attachment to a note or todo."""
-
-    id: str
-    type: Literal["file", "url", "conversation"]
-    path: str
-    title: str | None = None
-    added_date: date | None = None
-    copied: bool = False
-
-
-@dataclass
 class Note:
     """A markdown note file."""
 
@@ -78,7 +66,6 @@ class Note:
     date: date | None
     tags: list[str] = field(default_factory=list)
     links: list[str] = field(default_factory=list)
-    attachments: list[Attachment] = field(default_factory=list)
     notebook: str = ""
     content_hash: str = ""
     sections: list[str] = field(
@@ -114,7 +101,6 @@ class Todo:
     notebook: str | None = None  # Database column is 'project' for legacy reasons
     parent_id: str | None = None
     children: list[Todo] = field(default_factory=list)
-    attachments: list[Attachment] = field(default_factory=list)
     details: str | None = None  # Multi-line details/description below the todo
     section: str | None = None  # Section heading above the todo (markdown heading)
     sections: list[str] = field(

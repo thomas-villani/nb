@@ -24,8 +24,9 @@ uv sync --dev        # Include dev tools (pytest, ruff, black, mypy)
 ```
 
 > **In progress:** `nb` is being simplified (branch `simplify`); see `docs/simplification.md`
-> for the target design and the staged plan. Stage 1 (cuts, FTS-only search, lazy CLI
-> loading) is done; later stages change the notebook model, dailies and todos.
+> for the target design and the staged plan. Stages 1 (cuts, FTS-only search, lazy CLI
+> loading) and 2 (notebook model: `.nb.toml`, `nb init/add/remove`, context resolution)
+> are done; later stages change dailies, todos, `nb open`, recording and MCP.
 
 ## Architecture
 
@@ -44,6 +45,11 @@ nb/config.py    Configuration management
 
 **Key principle**: Markdown files are the source of truth. The SQLite database (`notes_root/.nb/index.db`) is a cache that can be rebuilt anytime with `nb index --force`.
 
+**Schema** (`nb/index/db.py`): one flat schema, no migration chain. `CACHE_SCHEMA` tables are
+derived from files; `STATE_SCHEMA` tables (`inbox_items` = Raindrop clip history, `note_views`)
+are not. When `SCHEMA_VERSION` changes, `init_db` drops only the cache tables, so bump it
+freely, but never put non-derivable data in a cache table or drop a state table.
+
 ## Key Patterns
 
 - **Todo extraction**: Parses `- [ ]`, `- [^]`, `- [x]` checkboxes with metadata (`@due()`, `@priority()`, `#tags`)
@@ -59,7 +65,7 @@ nb/config.py    Configuration management
     mode silently reverts to per-day files for that command. Appends must use
     `append_to_daily_note`: a weekly file's last line is not necessarily today's section.
 - **Search**: lexical only. `notes_fts` is an external-content FTS5 table over
-  `notes(title, content)` kept in sync by triggers (schema v21), so anything written to
+  `notes(title, content)` kept in sync by triggers (see `CACHE_SCHEMA`), so anything written to
   `notes` is searchable. BM25 ranking, title weighted 5x. The triggers rely on
   `PRAGMA recursive_triggers = ON` (set in `Database.connect`) so `INSERT OR REPLACE`
   removes the old FTS row; don't drop it. `nb grep` is the exact/regex counterpart.
@@ -67,8 +73,7 @@ nb/config.py    Configuration management
   module that registers it, so a command imports only its own module. When adding a
   command, add it to the table; `tests/test_cli_lazy.py` fails otherwise, and also fails
   if heavy modules (httpx, all2md, rich.markdown, recorder, AI) load at startup.
-- **Notebook sections**: Subfolder-based organization within notebooks (see below)
-- **Linked notes**: External files/directories indexed alongside notes (see below)
+- **Notebooks, members and context**: see "Notebooks" below.
 
 ## API Key Configuration
 
@@ -126,7 +131,9 @@ DEEPGRAM_API_KEY=...
 
 - `temp_notes_root` - Creates temp directory with `.nb` folder
 - `temp_config` - Config with 3 test notebooks (daily, projects, work)
-- `mock_config` - Patches `get_config()` to return temp config
+- `mock_config` - Points `nb.config` at the temp config (sets `_config` and patches
+  `load_config`; it deliberately does not replace `get_config`, because a module first
+  imported mid-test would capture the lambda and keep it for later tests)
 - `mock_cli_config` - Like mock_config, patched into the CLI modules
 - `create_note` - Factory for creating test notes
 - `indexed_note` - Factory that creates AND indexes a note
@@ -204,104 +211,57 @@ nb inbox clear             # Archive all without clipping
 nb inbox history           # Show clipping history
 ```
 
-## Notebook Sections
+## Notebooks
 
-Sections are subfolders within a notebook that provide hierarchical organization. They can be created by merging notebooks, linking external files, or simply placing notes in subdirectories.
+A notebook is a directory, registered by name in `config.yaml` (`path:`; omitted means
+`notes_root/<name>`). It can live anywhere, e.g. inside a code repo. `notes_root` is home base
+(config, index, the general `todo.md`), not the parent of every notebook.
 
-### Configuration
+- **Manifest** (`nb/core/manifest.py`): `.nb.toml` in the notebook directory holds `name`,
+  `ignore` globs and `[[members]]`. It is the source of truth for membership, so membership
+  survives an index rebuild. Written by `nb init` / `nb add` / `nb remove`.
+- **Native members**: every `*.md` under the directory, walked by `nb/core/walk.py`, which
+  skips hidden and build/dependency dirs plus `.gitignore`, `.nbignore` and manifest `ignore`
+  patterns (gitignore syntax via `pathspec`). Use `walk.notebook_markdown_files`, never a raw
+  `rglob`, or a notebook in a repo crawls `node_modules`/`.venv`.
+- **Reference members**: `[[members]]` entries (`nb add <path>`). `nb/core/links.py` exposes them
+  as `LinkedNoteConfig` with absolute paths (the old `linked_notes` table is gone). Files of any
+  type can be members: `.md`/`.txt` are indexed as-is, other formats (PDF, DOCX, HTML, ...) are
+  converted with all2md at index time (`nb/utils/convert.py`, extension check only, so scanning
+  stays cheap) and carry no todos. Directory members contribute their markdown files.
+  `index_all_notes` indexes changed members incrementally alongside native notes.
+- **Index paths**: `notes.path` is relative to `notes_root` when under it, else absolute
+  (`scanner.db_path`). Notebook and sections come from the registry
+  (`Config.notebook_for_path`, innermost directory wins), falling back to the first path
+  component for unregistered folders under `notes_root`.
+- **Sections** are subdirectories of the notebook, or a member's `section`.
 
-Sections can be configured in `config.yaml` with per-section settings:
+### Context resolution (`nb/core/context.py`)
 
-```yaml
-notebooks:
-  - name: projects
-    sections:
-      - name: archived
-        todo_exclude: true    # Hide this section's todos from `nb todo`
-      - name: vizier
-      - name: llmcli
-```
+Which notebook a command applies to: explicit `-n notebook[/section]`, else the working
+directory inside a notebook (section from the path), else inside a member's directory, else the
+default notebook (`default_notebook` in config, else `daily`, else the first). CLI commands use
+`nb.cli.utils.resolve_cli_context(notebook_opt)`, which fuzzy-matches `-n` first. `nb new` and
+`nb add` write to the context; `nb search` / `nb grep` search only the directory's notebook
+(not the default one) unless `-n` or `--all`.
 
-Sections are also auto-detected from subdirectory structure (e.g., a note at `projects/vizier/todo.md` is in section `vizier`).
-
-### Creating Sections
-
-- **Merge**: `nb notebooks merge myproject projects --section myproject` moves all notes into `projects/myproject/`
-- **Link**: `nb link add ~/repos/vizier projects/vizier` links external files into a section (see Linked Notes below)
-- **Manual**: Create a subfolder in a notebook directory; it becomes a section automatically
-
-### Filtering by Section
-
-Most listing commands support `--section / -S` and `--exclude-section / -xs` (both repeatable):
-
-```bash
-nb list projects --section vizier         # Notes in projects/vizier/
-nb todo -n projects -S vizier             # Todos from projects/vizier/
-nb todo -n projects -xs archived          # Todos excluding projects/archived/
-nb search "query" -S vizier               # Search within section
-nb grep "pattern" -S vizier               # Grep within section
-```
-
-The `notebook/section` shorthand is supported where notebooks are specified:
+### Commands
 
 ```bash
-nb todo -n projects/vizier                # Same as -n projects -S vizier
+nb init [name]                     # make the current directory a notebook (.nb.toml + register)
+nb add <path>... [-n nb/section] [-s section] [--copy] [--alias] [--no-recursive] [--no-sync]
+nb remove <name|path>              # drop a reference member (never deletes the file)
+nb notebooks                       # registry: path, member count, default, current (*)
+nb log --plain "text"              # append text without a timestamp (the old `nb add TEXT`)
 ```
 
-### Section Config (`SectionConfig`)
+`nb init` refuses inside an existing notebook (no nesting) and in `notes_root`; re-running it is
+a no-op; in a directory with an unregistered `.nb.toml` it re-registers it.
 
-- `name`: Subfolder name within the notebook
-- `todo_exclude`: If `true`, todos in this section are hidden from `nb todo` by default (still visible with `-n notebook/section`)
+### Section config (`SectionConfig`) - until stage 4
 
-## Linked Notes
-
-Link external markdown files or directories (e.g., from repos) to index them alongside your notes. Both note content and todos are tracked.
-
-### Adding Links
-
-```bash
-nb link add <path> <notebook>                      # Link to a notebook
-nb link add ~/repos/vizier projects/vizier          # notebook/section shorthand
-nb link add ~/repos/vizier projects -s vizier       # Explicit --section
-nb link add ~/repos/vizier/TODO.md projects -a viz  # Custom alias
-nb link add ~/docs projects --no-recursive          # Don't scan subdirectories
-nb link add ~/work/tasks.md work --todo-exclude     # Hide todos from nb todo
-nb link add ~/docs work --no-sync                   # Don't sync completions back
-```
-
-The `notebook` argument is required. When `--section` is used (or `notebook/section` syntax), the section is auto-created in the notebook config if it doesn't already exist.
-
-### Managing Links
-
-```bash
-nb link list                # Show all linked files with notebook, section, sync status
-nb link sync                # Re-scan and re-index all linked files
-nb link sync <alias>        # Re-scan a specific linked file
-nb link remove <alias>      # Stop tracking a linked file (doesn't delete source)
-nb link enable-sync <alias> # Enable syncing completions back to source
-nb link disable-sync <alias>
-nb link exclude-todos <alias>
-nb link include-todos <alias>
-```
-
-### How It Works
-
-- Linked files are stored in the `linked_notes` DB table (not copied into notes_root)
-- Each link has an **alias** (defaults to filename/dirname), a target **notebook**, and optional **section**
-- On indexing, linked notes are inserted into the `notes` table with `external=1` and the specified notebook/section
-- Section assignment populates `note_sections` and `todo_sections` tables so `--section` filtering works
-- With `--sync` (default), completing a todo via `nb todo done` updates the source file
-- With `--todo-exclude`, todos are hidden from `nb todo` unless you filter by the notebook explicitly
-
-### Data Model (`LinkedNoteConfig`)
-
-- `path`: Absolute path to external file or directory
-- `alias`: Short name for the link
-- `notebook`: Target notebook name (required)
-- `section`: Section within the notebook (optional)
-- `recursive`: For directories, scan subdirectories (default: `true`)
-- `todo_exclude`: Hide todos from `nb todo` (default: `false`)
-- `sync`: Sync todo completions back to source (default: `true`)
+`notebooks[].sections[].todo_exclude` and notebook-level `todo_exclude` still filter `nb todo`;
+stage 4 replaces them with directory scoping.
 
 ## Audio Recording (`nb record`)
 

@@ -20,12 +20,46 @@ def register_search_commands(cli: click.Group) -> None:
     cli.add_command(stream_notes)
 
 
+def _search_scope(
+    notebook: str | None, all_notebooks: bool, section: tuple[str, ...]
+) -> tuple[str | None, tuple[str, ...], str | None]:
+    """(notebook filter, sections, scope note) for search and grep.
+
+    -n wins; otherwise a working directory inside a notebook (or a member's directory)
+    scopes to that notebook. Elsewhere, and with --all, every notebook is searched.
+    """
+    if all_notebooks:
+        return None, section, None
+    if notebook:
+        from nb.cli.utils import resolve_cli_context
+
+        ctx = resolve_cli_context(notebook)
+        sections = section + ((ctx.section,) if ctx.section else ())
+        return ctx.notebook, sections, None
+    from nb.core.context import context_from_path
+
+    here = context_from_path(Path.cwd())
+    if here is None:
+        return None, section, None
+    return here.notebook, section, f"in {here.notebook} (--all for every notebook)"
+
+
 @click.command("search")
 @click.argument("query", required=False)
 @click.option("-i", "--interactive", is_flag=True, help="Launch interactive search TUI")
 @click.option("-t", "--tag", help="Filter by tag", shell_complete=complete_tag)
 @click.option(
-    "--notebook", "-n", help="Filter by notebook", shell_complete=complete_notebook
+    "--notebook",
+    "-n",
+    help="Notebook[/section] to search (default: the current directory's)",
+    shell_complete=complete_notebook,
+)
+@click.option(
+    "--all",
+    "-a",
+    "all_notebooks",
+    is_flag=True,
+    help="Search every notebook, not just the current directory's",
 )
 @click.option(
     "--section",
@@ -61,6 +95,7 @@ def search_cmd(
     interactive: bool,
     tag: str | None,
     notebook: str | None,
+    all_notebooks: bool,
     section: tuple[str, ...],
     exclude_section: tuple[str, ...],
     when_filter: str | None,
@@ -72,7 +107,9 @@ def search_cmd(
 ) -> None:
     """Full-text search over notes, ranked by relevance (BM25).
 
-    All words must match; if nothing does, notes matching any word are shown.
+    Inside a notebook directory (or a member's), only that notebook is searched;
+    use --all for every notebook. All words must match; if nothing does, notes
+    matching any word are shown.
     Use "quoted phrases" for exact phrases and a trailing * for prefixes (meet*).
     For exact strings or regexes, use `nb grep`.
     Use --interactive for an interactive TUI with live filtering.
@@ -115,6 +152,8 @@ def search_cmd(
 
     from nb.index.search import get_search
     from nb.utils.dates import parse_date_range, parse_fuzzy_date
+
+    notebook, section, scope_note = _search_scope(notebook, all_notebooks, section)
 
     # Build filters
     filters: dict[str, str | dict[str, str]] = {}
@@ -193,7 +232,8 @@ def search_cmd(
         results = filtered_results
 
     if not results:
-        console.print("[dim]No results found.[/dim]")
+        where = f" {scope_note}" if scope_note else ""
+        console.print(f"[dim]No results found{where}.[/dim]")
         return
 
     # Files-only mode: just output paths
@@ -213,6 +253,8 @@ def search_cmd(
             filter_info.append(f"until: {date_end}")
     if recent:
         filter_info.append("recency boosted")
+    if scope_note:
+        filter_info.append(scope_note)
 
     if filter_info:
         console.print(f"[dim]Filters: {', '.join(filter_info)}[/dim]")
@@ -262,7 +304,17 @@ def search_cmd(
     "-i", "--ignore-case/--case-sensitive", default=True, help="Case sensitivity"
 )
 @click.option(
-    "--notebook", "-n", help="Filter by notebook", shell_complete=complete_notebook
+    "--notebook",
+    "-n",
+    help="Notebook[/section] to search (default: the current directory's)",
+    shell_complete=complete_notebook,
+)
+@click.option(
+    "--all",
+    "-a",
+    "all_notebooks",
+    is_flag=True,
+    help="Search every notebook, not just the current directory's",
 )
 @click.option("--note", "-N", help="Filter by specific note (path or alias)")
 @click.option(
@@ -288,6 +340,7 @@ def grep_cmd(
     context_lines: int,
     ignore_case: bool,
     notebook: str | None,
+    all_notebooks: bool,
     note: str | None,
     section: tuple[str, ...],
     exclude_section: tuple[str, ...],
@@ -296,7 +349,8 @@ def grep_cmd(
     """Search notes with regex pattern matching.
 
     Unlike 'search', this performs raw regex matching on the files.
-    Useful for finding exact strings, code snippets, or patterns.
+    Useful for finding exact strings, code snippets, or patterns. Scoped like
+    'search': the current directory's notebook unless -n or --all.
 
     \b
     Examples:
@@ -310,6 +364,9 @@ def grep_cmd(
     from nb.index.search import grep_notes
 
     config = get_config()
+    scope_note = None
+    if not note:
+        notebook, section, scope_note = _search_scope(notebook, all_notebooks, section)
 
     # Resolve note path if specified
     note_path = None
@@ -344,7 +401,8 @@ def grep_cmd(
         raise SystemExit(1) from None
 
     if not results:
-        console.print("[dim]No matches found.[/dim]")
+        where = f" {scope_note}" if scope_note else ""
+        console.print(f"[dim]No matches found{where}.[/dim]")
         return
 
     # Files-only mode: output unique file paths
@@ -356,7 +414,8 @@ def grep_cmd(
                 seen_paths.add(r.path)
         return
 
-    console.print(f"\n[bold]Found {len(results)} matches:[/bold]\n")
+    where = f" [dim]{scope_note}[/dim]" if scope_note else ""
+    console.print(f"\n[bold]Found {len(results)} matches[/bold]{where}:\n")
 
     current_file = None
     for r in results:
@@ -414,10 +473,8 @@ def index_cmd(
     from nb.cli.utils import progress_bar, spinner
     from nb.index.scanner import (
         count_files_to_index,
-        count_linked_notes,
         index_all_notes,
         remove_deleted_notes,
-        scan_linked_notes,
     )
     from nb.index.todos_repo import get_todo_stats
 
@@ -438,10 +495,9 @@ def index_cmd(
 
     # Track what we did for the summary
     indexed_notes = 0
-    indexed_linked = 0
     removed_count = 0
 
-    # Count and index changed notes
+    # Count and index changed notes (including files added with `nb add`)
     files_count = count_files_to_index(force=force, notebook=notebook)
 
     if files_count > 0:
@@ -450,15 +506,6 @@ def index_cmd(
             indexed_notes = index_all_notes(
                 force=force,
                 notebook=notebook,
-                on_progress=advance,
-            )
-
-    # Index linked notes (always re-scanned)
-    linked_total = count_linked_notes(notebook_filter=notebook)
-    if linked_total > 0:
-        with progress_bar("Scanning linked notes", total=linked_total) as advance:
-            indexed_linked = scan_linked_notes(
-                notebook_filter=notebook,
                 on_progress=advance,
             )
 
@@ -471,9 +518,6 @@ def index_cmd(
         console.print(f"[green]Indexed {indexed_notes} notes[/green]")
     else:
         console.print("[dim]Notes: no changes[/dim]")
-
-    if indexed_linked > 0:
-        console.print(f"[dim]Linked notes: {indexed_linked} scanned[/dim]")
 
     if removed_count > 0:
         console.print(f"[dim]Cleanup: {removed_count} deleted notes removed[/dim]")
@@ -623,7 +667,6 @@ def stream_notes(
                         date=note_date,
                         tags=[],
                         links=[],
-                        attachments=[],
                         notebook=row["notebook"] or "",
                         content_hash="",
                     )
@@ -729,7 +772,6 @@ def stream_notes(
                     date=note_date,
                     tags=[],
                     links=[],
-                    attachments=[],
                     notebook=row["notebook"] or "",
                     content_hash="",
                 )

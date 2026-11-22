@@ -24,7 +24,7 @@ from nb.config import get_config, init_config
 if TYPE_CHECKING:
     from datetime import date
 
-    from nb.models import Todo
+    from nb.core.context import NotebookContext
 
 # Main console for stdout (user-facing output)
 console = Console(highlight=False)
@@ -408,11 +408,7 @@ def resolve_note_for_todo_filter(
         Either or both may be None if not found/specified.
 
     """
-    from nb.core.links import (
-        get_linked_file,
-        get_linked_note,
-        get_linked_note_in_notebook,
-    )
+    from nb.core.links import get_linked_note, get_linked_note_in_notebook
     from nb.utils.hashing import normalize_path
 
     config = get_config()
@@ -436,12 +432,6 @@ def resolve_note_for_todo_filter(
     linked_note = get_linked_note(check_ref, notebook=notebook)
     if linked_note:
         return (normalize_path(linked_note.path), section_pattern)
-
-    # Also check linked todo files (from config or DB)
-    # Note: linked files don't have notebooks, they're standalone todo files
-    linked_file = get_linked_file(check_ref)
-    if linked_file:
-        return (normalize_path(linked_file.path), section_pattern)
 
     # Try to resolve as a regular note (only if no @ prefix)
     if not note_ref.startswith("@"):
@@ -865,46 +855,23 @@ def resolve_note_ref(
     return None
 
 
-def resolve_attachment_target(
-    target: str | None,
-) -> tuple[Path | None, Todo | None]:
-    """Resolve an attachment target to either a note path or todo.
+def resolve_cli_context(notebook: str | None = None) -> NotebookContext:
+    """Notebook context for a command: `-n notebook[/section]` (fuzzy-matched) or the
+    working directory, falling back to the default notebook. Exits if none applies."""
+    from nb.core.context import resolve_context, split_notebook_ref
 
-    Args:
-        target: Target string. Can be:
-            - None (defaults to today's daily note)
-            - A todo ID (8+ chars, no slashes)
-            - A note path (relative to notes_root)
+    if notebook:
+        name, section = split_notebook_ref(notebook)
+        resolved = resolve_notebook(name)
+        if not resolved:
+            console.print(f"[red]Notebook not found: {name}[/red]")
+            raise SystemExit(1)
+        notebook = f"{resolved}/{section}" if section else resolved
 
-    Returns:
-        Tuple of (note_path, todo). One will be set, the other None.
-        If target is a todo, returns (None, todo).
-        If target is a note, returns (note_path, None).
-        If target is None, returns (today's daily note path, None).
-        If target not found, returns (None, None).
-    """
-    from datetime import date
-
-    from nb.core.notes import ensure_daily_note
-
-    config = get_config()
-
-    if target is None:
-        # Default to today's note
-        return (ensure_daily_note(date.today()), None)
-
-    # Check if it looks like a todo ID (8+ chars, no path separators)
-    if len(target) >= 8 and "/" not in target and "\\" not in target:
-        t = find_todo(target)
-        if t:
-            return (None, t)
-        # Fall through to try as note path
-
-    # Treat as note path
-    note_path = ensure_note_path(target, notes_root=config.notes_root)
-
-    if not note_path.exists():
-        console.print(f"[red]Note not found: {target}[/red]")
-        return (None, None)
-
-    return (note_path, None)
+    ctx = resolve_context(notebook)
+    if ctx is None:
+        console.print(
+            "[red]No notebooks yet. Run 'nb init' in a project directory.[/red]"
+        )
+        raise SystemExit(1)
+    return ctx

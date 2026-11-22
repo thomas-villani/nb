@@ -29,12 +29,10 @@ class NotebookConfig:
     name: str
     date_based: str | bool = False  # False/"none", True/"daily", or "weekly"
     todo_exclude: bool = False  # If True, exclude from `nb todo` by default
-    path: Path | None = None  # External path (None = inside notes_root)
+    path: Path | None = None  # Notebook directory (None = notes_root/name)
     color: str | None = None  # Display color (e.g., "blue", "green", "#ff5500")
     icon: str | None = None  # Display icon/emoji (e.g., "📝", "🔧")
     sections: list[SectionConfig] = field(default_factory=list)  # Per-section settings
-    shared: bool = False  # If True, this is a multiplayer notebook synced over git
-    subdir: str | None = None  # For shared notebooks: content dir relative to repo root
 
     @property
     def is_external(self) -> bool:
@@ -64,17 +62,8 @@ class NotebookConfig:
 
 
 @dataclass
-class LinkedTodoConfig:
-    """Configuration for a linked external todo file."""
-
-    path: Path
-    alias: str
-    sync: bool = True
-
-
-@dataclass
 class LinkedNoteConfig:
-    """Configuration for a linked external note file or directory."""
+    """A notebook's reference member (from `.nb.toml`), with its path resolved."""
 
     path: Path
     alias: str
@@ -358,6 +347,7 @@ class Config:
     time_format: str = "%H:%M"
     daily_title_format: str = "%A, %B %d, %Y"  # e.g., "Friday, November 28, 2025"
     week_start_day: str = "monday"  # monday or sunday
+    default_notebook: str | None = None  # Where context-free commands land
 
     def get_todo_view(self, name: str) -> TodoViewConfig | None:
         """Get a todo view configuration by name."""
@@ -418,6 +408,38 @@ class Config:
         if nb.path is not None:
             return nb.path
         return self.notes_root / name
+
+    def notebook_root(self, nb: NotebookConfig) -> Path:
+        """Directory of notebook NB."""
+        return nb.path if nb.path is not None else self.notes_root / nb.name
+
+    def notebook_for_path(self, path: Path) -> tuple[NotebookConfig, Path] | None:
+        """The notebook whose directory contains PATH, and PATH relative to it.
+
+        PATH may be absolute or relative to notes_root. With nested notebook
+        directories, the innermost one wins.
+        """
+        if not path.is_absolute():
+            path = self.notes_root / path
+        best: tuple[NotebookConfig, Path] | None = None
+        for nb in self.notebooks:
+            try:
+                rel = path.relative_to(self.notebook_root(nb))
+            except ValueError:
+                continue
+            if best is None or len(rel.parts) < len(best[1].parts):
+                best = (nb, rel)
+        return best
+
+    def effective_default_notebook(self) -> str | None:
+        """The notebook context-free commands use: the configured default, else
+        `daily` if registered, else the first notebook."""
+        names = self.notebook_names()
+        if self.default_notebook in names:
+            return self.default_notebook
+        if "daily" in names:
+            return "daily"
+        return names[0] if names else None
 
     def external_notebooks(self) -> list[NotebookConfig]:
         """Get list of external notebooks."""
@@ -482,8 +504,6 @@ notebooks:
 
 # Search behavior
 search:
-# Search behavior
-search:
   recency_decay_days: 30  # Half-life in days for recency boost
 
 # Todo behavior
@@ -497,4 +517,8 @@ date_format: "%Y-%m-%d"
 time_format: "%H:%M"
 daily_title_format: "%A, %B %d, %Y"  # e.g., "Friday, November 28, 2025"
 week_start_day: monday  # monday or sunday
+
+# Where commands land when run outside any notebook directory
+# (default: daily, else the first notebook)
+# default_notebook: daily
 """

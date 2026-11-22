@@ -6,7 +6,6 @@ from pathlib import Path
 
 from nb.utils.hashing import (
     hash_content,
-    make_attachment_id,
     make_note_hash,
     make_todo_id,
     normalize_path,
@@ -152,45 +151,3 @@ class TestMakeNoteHash:
         hash2 = make_note_hash(modified)
 
         assert hash1 != hash2
-
-
-class TestMakeAttachmentId:
-    """Tests for make_attachment_id function."""
-
-    def test_generates_id(self):
-        result = make_attachment_id(
-            path="/path/to/file.pdf", parent_type="note", parent_id="abc12345"
-        )
-
-        assert len(result) == 8
-
-    def test_deterministic(self):
-        result1 = make_attachment_id("file.pdf", "note", "id123")
-        result2 = make_attachment_id("file.pdf", "note", "id123")
-
-        assert result1 == result2
-
-    def test_different_paths(self):
-        result1 = make_attachment_id("file1.pdf", "note", "id123")
-        result2 = make_attachment_id("file2.pdf", "note", "id123")
-
-        assert result1 != result2
-
-    def test_different_parent_type(self):
-        result1 = make_attachment_id("file.pdf", "note", "id123")
-        result2 = make_attachment_id("file.pdf", "todo", "id123")
-
-        assert result1 != result2
-
-    def test_different_parent_id(self):
-        result1 = make_attachment_id("file.pdf", "note", "id123")
-        result2 = make_attachment_id("file.pdf", "note", "id456")
-
-        assert result1 != result2
-
-    def test_url_attachment(self):
-        result = make_attachment_id(
-            path="https://example.com/doc.pdf", parent_type="todo", parent_id="todo123"
-        )
-
-        assert len(result) == 8

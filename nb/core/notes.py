@@ -815,49 +815,23 @@ def _reindex_note_after_edit(path: Path, notes_root: Path) -> None:
         notes_root: Notes root directory
 
     """
-    # Check if this is a linked note (external file)
-    try:
-        path.relative_to(notes_root)
-        is_external = False
-    except ValueError:
-        is_external = True
+    # Reference members (`nb add`) are indexed with their member's notebook/section
+    from nb.core.links import find_linked_note_for_path
+    from nb.index.scanner import index_linked_note
 
-    if is_external:
-        # For linked notes, do a full re-index to update note metadata + todos
-        from nb.core.links import list_linked_notes
-        from nb.index.scanner import index_linked_note
-
-        for ln in list_linked_notes():
-            if ln.path.is_file() and ln.path.resolve() == path.resolve():
-                index_linked_note(
-                    path,
-                    notebook=ln.notebook,
-                    alias=ln.alias,
-                    notes_root=notes_root,
-                    todo_exclude=ln.todo_exclude,
-                    sync=ln.sync,
-                    section=ln.section,
-                )
-                return
-            elif ln.path.is_dir():
-                try:
-                    path.relative_to(ln.path)
-                    index_linked_note(
-                        path,
-                        notebook=ln.notebook,
-                        alias=ln.alias,
-                        notes_root=notes_root,
-                        todo_exclude=ln.todo_exclude,
-                        sync=ln.sync,
-                        section=ln.section,
-                    )
-                    return
-                except ValueError:
-                    continue
-        # Not a linked note, nothing to do
+    ln = find_linked_note_for_path(path)
+    if ln is not None and ln.notebook:
+        index_linked_note(
+            path,
+            notebook=ln.notebook,
+            alias=ln.alias,
+            notes_root=notes_root,
+            sync=ln.sync,
+            section=ln.section,
+        )
         return
 
-    # Internal note - do a full re-index (note metadata + todos)
+    # Native note (in notes_root or a notebook directory): full re-index
     from nb.index.scanner import index_note
 
     index_note(path, notes_root)

@@ -8,18 +8,15 @@ from datetime import date, datetime
 from pathlib import Path
 
 from nb.config import get_config
-from nb.models import Attachment, Priority, Todo, TodoSource, TodoStatus
+from nb.models import Priority, Todo, TodoSource, TodoStatus
 from nb.utils.dates import (
     format_datetime,
     is_relative_date,
     parse_fuzzy_datetime,
     parse_fuzzy_datetime_future,
 )
-from nb.utils.hashing import make_attachment_id, make_todo_id
+from nb.utils.hashing import make_todo_id
 from nb.utils.markdown import is_valid_tag
-from nb.utils.patterns import (
-    ATTACH_PATTERN_SIMPLE as ATTACH_PATTERN,
-)
 from nb.utils.patterns import (
     TAG_PATTERN,
     TAG_REMOVAL_PATTERN,
@@ -256,21 +253,6 @@ def extract_todos(
                     current_section = label_text
                 continue
 
-        # Check for attachment line (belongs to previous todo)
-        attach_match = ATTACH_PATTERN.match(line)
-        if attach_match and current_todo:
-            attach_path = attach_match.group(1).strip()
-            attachment = Attachment(
-                id=make_attachment_id(attach_path, "todo", current_todo.id),
-                type="file" if not attach_path.startswith("http") else "url",
-                path=attach_path,
-                title=None,
-                added_date=date.today(),
-                copied=False,
-            )
-            current_todo.attachments.append(attachment)
-            continue
-
         # Check for todo line
         match = TODO_PATTERN.match(line)
         if not match:
@@ -315,7 +297,6 @@ def extract_todos(
             notebook=project,  # Local var is 'project' for legacy reasons
             parent_id=None,
             children=[],
-            attachments=[],
             section=current_section,
             sections=note_sections,  # Path-based subdirectory sections
         )
@@ -621,7 +602,6 @@ def add_todo_to_inbox(text: str, notes_root: Path | None = None) -> Todo:
         notebook=None,
         parent_id=None,
         children=[],
-        attachments=[],
         section=None,
     )
 
@@ -874,7 +854,6 @@ def add_todo_to_note(
         notebook=notebook,
         parent_id=None,
         children=[],
-        attachments=[],
         section=section,
     )
 
@@ -1156,7 +1135,6 @@ def add_todo_to_daily_note(text: str, dt: date | None = None) -> Todo:
         notebook="daily",
         parent_id=None,
         children=[],
-        attachments=[],
         section=day_section,
     )
 

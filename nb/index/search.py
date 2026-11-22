@@ -310,7 +310,9 @@ def grep_notes(
         List of grep results with matched lines and context.
 
     """
-    from nb.config import get_config
+    from nb.core.links import TEXT_SUFFIXES
+    from nb.core.note_parser import get_notebook_for_path, get_sections_for_path
+    from nb.index.scanner import scan_member_files, scan_notes
 
     results = []
     flags = 0 if case_sensitive else re.IGNORECASE
@@ -320,88 +322,25 @@ def grep_notes(
     except re.error as e:
         raise ValueError(f"Invalid regex pattern: {e}") from None
 
-    # If a specific note path is given, only search that file
+    # (file, sections) pairs to search
+    candidates: list[tuple[Path, list[str]]] = []
     if note_path:
-        files_to_search = [
-            note_path if note_path.is_absolute() else notes_root / note_path
-        ]
+        full = note_path if note_path.is_absolute() else notes_root / note_path
+        candidates.append((full, get_sections_for_path(full)))
     else:
-        # Find all markdown files, excluding .nb directory
-        files_to_search = []
-
-        # Get notebook config for filtering
-        config = get_config()
-        notebook_path = None
-
-        if notebook:
-            nb_config = config.get_notebook(notebook)
-            if nb_config:
-                if nb_config.path:
-                    # External notebook
-                    notebook_path = nb_config.path
-                else:
-                    # Internal notebook
-                    notebook_path = notes_root / notebook
-
-        # Scan notes_root
-        for md_file in notes_root.rglob("*.md"):
-            # Skip hidden directories and .nb
-            if any(
-                part.startswith(".") for part in md_file.relative_to(notes_root).parts
-            ):
+        # The notebooks' own markdown (ignore rules applied) plus text members
+        for f in scan_notes(notes_root):
+            if notebook and get_notebook_for_path(f) != notebook:
                 continue
+            candidates.append((f, get_sections_for_path(f)))
+        for f, linked in scan_member_files(notebook):
+            if f.suffix.lower() in TEXT_SUFFIXES:
+                candidates.append((f, [linked.section] if linked.section else []))
 
-            # Apply notebook filter
-            if notebook_path:
-                if (
-                    notebook_path not in md_file.parents
-                    and md_file.parent != notebook_path
-                ):
-                    continue
-
-            files_to_search.append(md_file)
-
-        # Also search external notebooks
-        for nb in config.external_notebooks():
-            if nb.path and nb.path.exists():
-                # If filtering by notebook, only include matching external notebooks
-                if notebook and nb.name != notebook:
-                    continue
-
-                for md_file in nb.path.rglob("*.md"):
-                    # Skip hidden directories
-                    try:
-                        rel_parts = md_file.relative_to(nb.path).parts
-                        if any(part.startswith(".") for part in rel_parts):
-                            continue
-                    except ValueError:
-                        continue
-                    files_to_search.append(md_file)
-
-    # Apply section filters before grepping
-    if include_sections or exclude_sections:
-        from nb.core.note_parser import get_sections_for_path
-
-        filtered_files = []
-        for f in files_to_search:
-            try:
-                rel = f.relative_to(notes_root)
-            except ValueError:
-                rel = f
-            note_sections = get_sections_for_path(rel)
-
-            if include_sections:
-                if not any(s in note_sections for s in include_sections):
-                    continue
-            if exclude_sections:
-                if any(s in note_sections for s in exclude_sections):
-                    continue
-            filtered_files.append(f)
-        files_to_search = filtered_files
-
-    for md_file in files_to_search:
-        # Skip hidden directories and .nb
-        if any(part.startswith(".") for part in md_file.parts):
+    for md_file, note_sections in candidates:
+        if include_sections and not any(s in note_sections for s in include_sections):
+            continue
+        if exclude_sections and any(s in note_sections for s in exclude_sections):
             continue
 
         try:
@@ -414,8 +353,7 @@ def grep_notes(
         try:
             rel_path = md_file.relative_to(notes_root)
         except ValueError:
-            # External file - use absolute path or just filename
-            rel_path = md_file
+            rel_path = md_file  # outside notes_root: absolute path
 
         lines = content.splitlines()
         for i, line in enumerate(lines):

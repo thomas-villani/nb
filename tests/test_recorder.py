@@ -73,7 +73,10 @@ def mock_cli_config(cli_config: Config, monkeypatch: pytest.MonkeyPatch):
     config_module.reset_config()
     reset_db()
     monkeypatch.setattr(config_module, "_config", cli_config)
-    monkeypatch.setattr(config_module, "get_config", lambda: cli_config)
+    monkeypatch.setattr(config_module, "_config", cli_config)
+    # Patch load_config, not get_config: modules imported mid-test would
+    # capture a get_config lambda and keep it after the test ends.
+    monkeypatch.setattr(config_module, "load_config", lambda *a, **k: cli_config)
     monkeypatch.setattr(cli_utils_module, "get_config", lambda: cli_config)
     return cli_config
 

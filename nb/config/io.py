@@ -112,6 +112,7 @@ def load_config(config_path: Path | None = None) -> Config:
     time_format = data.get("time_format", "%H:%M")
     daily_title_format = data.get("daily_title_format", "%A, %B %d, %Y")
     week_start_day = data.get("week_start_day", "monday")
+    default_notebook = data.get("default_notebook") or None
 
     return Config(
         notes_root=notes_root,
@@ -132,6 +133,7 @@ def load_config(config_path: Path | None = None) -> Config:
         time_format=time_format,
         daily_title_format=daily_title_format,
         week_start_day=week_start_day,
+        default_notebook=default_notebook,
     )
 
 
@@ -212,10 +214,6 @@ def _serialize_notebook(nb: NotebookConfig) -> dict[str, Any]:
         result["color"] = nb.color
     if nb.icon is not None:
         result["icon"] = nb.icon
-    if nb.shared:
-        result["shared"] = True
-    if nb.subdir is not None:
-        result["subdir"] = nb.subdir
     if nb.sections:
         sections_data = []
         for sec in nb.sections:
@@ -344,6 +342,9 @@ def save_config(config: Config) -> None:
         }
     )
 
+    if config.default_notebook:
+        data["default_notebook"] = config.default_notebook
+
     # Only include optional configs if they have non-default settings
     if recorder_data:
         data["recorder"] = recorder_data
@@ -429,8 +430,6 @@ def add_notebook(
     path: Path | None = None,
     color: str | None = None,
     icon: str | None = None,
-    shared: bool = False,
-    subdir: str | None = None,
 ) -> NotebookConfig:
     """Add a new notebook to the configuration.
 
@@ -442,8 +441,6 @@ def add_notebook(
         path: External path (None for internal notebook)
         color: Display color for the notebook
         icon: Display icon/emoji for the notebook
-        shared: Whether this is a multiplayer notebook synced over git
-        subdir: For shared notebooks, the content dir relative to the repo root
 
     Returns:
         The created NotebookConfig
@@ -469,8 +466,6 @@ def add_notebook(
         path=path,
         color=color,
         icon=icon,
-        shared=shared,
-        subdir=subdir,
     )
 
     # Add to config and save

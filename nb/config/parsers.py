@@ -90,8 +90,6 @@ def _parse_notebooks(data: list[Any]) -> list[NotebookConfig]:
                     color=item.get("color"),
                     icon=item.get("icon"),
                     sections=sections,
-                    shared=item.get("shared", False),
-                    subdir=item.get("subdir"),
                 )
             )
     return result

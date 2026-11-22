@@ -71,7 +71,6 @@ def _row_to_todo(row) -> Todo:
         notebook=row["project"],  # DB column is 'project'
         parent_id=row["parent_id"],
         children=[],  # Loaded separately if needed
-        attachments=[],  # Loaded separately if needed
         details=row["details"] if "details" in row.keys() else None,
         section=row["section"] if "section" in row.keys() else None,
         owner=row["owner"] if "owner" in row.keys() else None,
