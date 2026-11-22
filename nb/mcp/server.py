@@ -56,13 +56,13 @@ def resolve_client() -> str:
 
 
 def ensure_memory_notebook(name: str) -> None:
-    """Ensure the memory notebook exists and is date-based, creating if absent."""
+    """Ensure the memory notebook exists, creating it if absent."""
     from nb.config import add_notebook, get_config
 
     config = get_config()
     if config.get_notebook(name) is None:
-        add_notebook(name, date_based=True)
-        _eprint(f"[nb-mcp] Created memory notebook '{name}' (date-based).")
+        add_notebook(name)
+        _eprint(f"[nb-mcp] Created memory notebook '{name}'.")
 
 
 def build_context(

@@ -31,8 +31,8 @@ def git_config(tmp_path: Path):
         notes_root=notes_root,
         editor="echo",
         notebooks=[
-            NotebookConfig(name="daily", date_based=True),
-            NotebookConfig(name="projects", date_based=False),
+            NotebookConfig(name="daily"),
+            NotebookConfig(name="projects"),
         ],
         git=GitConfig(enabled=True, auto_commit=True),
     )
@@ -79,7 +79,7 @@ def git_disabled_config(tmp_path: Path):
     cfg = Config(
         notes_root=notes_root,
         editor="echo",
-        notebooks=[NotebookConfig(name="projects", date_based=False)],
+        notebooks=[NotebookConfig(name="projects")],
         git=GitConfig(enabled=False),
     )
 

@@ -142,41 +142,14 @@ def transcribe_cmd(
 
         notebook = get_default_transcript_notebook()
 
-    # Determine markdown output path
-    from nb.core.notebooks import is_notebook_date_based
-
     # Generate title from name
     title_name = recording_name.replace("-", " ").replace("_", " ").title()
     title = f"Meeting: {title_name}"
 
-    if is_notebook_date_based(notebook):
-        from datetime import datetime as dt
-
-        from nb.utils.dates import get_week_folder_name
-
-        try:
-            # Try to extract date from recording_id
-            parts = recording_id.split("_", 1)
-            if len(parts) == 2:
-                recording_date = dt.strptime(parts[0], "%Y-%m-%d").date()
-            else:
-                recording_date = datetime.now().date()
-        except ValueError:
-            recording_date = datetime.now().date()
-
-        # Construct path in the notebook's date structure
-        nb_path = config.get_notebook_path(notebook)
-        if nb_path is None:
-            nb_path = config.notes_root / notebook
-        year_folder = nb_path / str(recording_date.year)
-        week_folder = year_folder / get_week_folder_name(recording_date)
-        week_folder.mkdir(parents=True, exist_ok=True)
-        md_path = week_folder / f"{recording_id}.md"
-    else:
-        nb_path = config.get_notebook_path(notebook)
-        if nb_path is None:
-            nb_path = config.notes_root / notebook
-        md_path = nb_path / f"{recording_id}.md"
+    # The notebook root, named by the recording ID (which starts with the date)
+    nb_path = config.notebook_dir(notebook)
+    nb_path.mkdir(parents=True, exist_ok=True)
+    md_path = nb_path / f"{recording_id}.md"
 
     # Write markdown
     to_markdown(

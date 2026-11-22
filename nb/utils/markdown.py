@@ -319,12 +319,3 @@ def create_note_template(
         content += f"# Notes - {dt.strftime(config.daily_title_format)}\n\n"
 
     return content
-
-
-def create_daily_note_template(dt: date) -> str:
-    """Generate a template for daily notes."""
-    config = get_config()
-    meta = {"date": dt.isoformat()}
-    content = generate_frontmatter(meta)
-    content += f"# {dt.strftime(config.daily_title_format)}\n\n"
-    return content

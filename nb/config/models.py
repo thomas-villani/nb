@@ -27,7 +27,6 @@ class NotebookConfig:
     """Configuration for a notebook."""
 
     name: str
-    date_based: str | bool = False  # False/"none", True/"daily", or "weekly"
     todo_exclude: bool = False  # If True, exclude from `nb todo` by default
     path: Path | None = None  # Notebook directory (None = notes_root/name)
     color: str | None = None  # Display color (e.g., "blue", "green", "#ff5500")
@@ -38,27 +37,6 @@ class NotebookConfig:
     def is_external(self) -> bool:
         """Check if this notebook is external (outside notes_root)."""
         return self.path is not None
-
-    @property
-    def date_mode(self) -> str:
-        """Return normalized date mode: 'none', 'daily', or 'weekly'.
-
-        Handles backward compatibility:
-        - False/None/"none" -> "none" (flat structure)
-        - True/"daily" -> "daily" (one file per day)
-        - "weekly" -> "weekly" (one file per week with daily sections)
-        """
-        if (
-            self.date_based is False
-            or self.date_based is None
-            or self.date_based == "none"
-        ):
-            return "none"
-        if self.date_based is True or self.date_based == "daily":
-            return "daily"
-        if self.date_based == "weekly":
-            return "weekly"
-        return "none"
 
 
 @dataclass
@@ -327,10 +305,10 @@ class Config:
     env_file: Path | None = None  # Custom .env file path (default: .nb/.env)
     notebooks: list[NotebookConfig] = field(
         default_factory=lambda: [
-            NotebookConfig(name="daily", date_based=True),
-            NotebookConfig(name="projects", date_based=False),
-            NotebookConfig(name="work", date_based=False),
-            NotebookConfig(name="personal", date_based=False),
+            NotebookConfig(name="daily"),
+            NotebookConfig(name="projects"),
+            NotebookConfig(name="work"),
+            NotebookConfig(name="personal"),
         ]
     )
     todo_views: list[TodoViewConfig] = field(default_factory=list)
@@ -413,6 +391,11 @@ class Config:
         """Directory of notebook NB."""
         return nb.path if nb.path is not None else self.notes_root / nb.name
 
+    def notebook_dir(self, name: str) -> Path:
+        """Directory of the notebook called NAME (notes_root/NAME if unregistered)."""
+        nb = self.get_notebook(name)
+        return self.notebook_root(nb) if nb is not None else self.notes_root / name
+
     def notebook_for_path(self, path: Path) -> tuple[NotebookConfig, Path] | None:
         """The notebook whose directory contains PATH, and PATH relative to it.
 
@@ -475,32 +458,26 @@ notes_root: ~/notes
 # Editor to use (uses $EDITOR if set, otherwise this value)
 editor: micro
 
-# Notebook directories (created under notes_root)
-# Set date_based: true or "daily" for YYYY/Week/YYYY-MM-DD.md (one file per day)
-# Set date_based: "weekly" for YYYY/Week.md (one file per week with daily sections)
+# Notebook registry. Each notebook keeps its dailies in <notebook>/daily/YYYY-MM-DD.md
+# (the notebook named "daily" holds them at its root).
 # Set todo_exclude: true to exclude from `nb todo` by default
 # Set path: to use an external directory as a notebook
 # Set color: to customize display color (e.g., blue, green, #ff5500)
 # Set icon: to add an emoji/icon prefix (e.g., 📝, 🔧)
 notebooks:
   - name: daily
-    date_based: true     # Uses date-organized structure
     icon: 📅
   - name: projects
-    date_based: false
     color: cyan
     icon: 🔧
   - name: work
-    date_based: true
     color: blue
   - name: personal
-    date_based: true
     todo_exclude: true
     color: green
   # External notebook example:
   # - name: obsidian
   #   path: ~/Documents/Obsidian/vault
-  #   date_based: false
 
 # Search behavior
 search:

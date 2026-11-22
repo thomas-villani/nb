@@ -248,7 +248,7 @@ def resolve_link_target(
     if parsed_date:
         from nb.core.notes import get_daily_note_path
 
-        daily_path = get_daily_note_path(parsed_date, notes_root)
+        daily_path = get_daily_note_path(parsed_date)
         if daily_path.exists():
             return daily_path
 

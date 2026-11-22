@@ -11,10 +11,7 @@ from nb.config import get_config
 from nb.core.note_parser import get_note, get_notebook_for_path, get_sections_for_path
 from nb.utils.editor import open_in_editor
 from nb.utils.hashing import normalize_path
-from nb.utils.markdown import (
-    create_daily_note_template,
-    create_note_template,
-)
+from nb.utils.markdown import create_note_template
 
 # Re-export for backwards compatibility
 __all__ = [
@@ -24,118 +21,25 @@ __all__ = [
 ]
 
 
-def _resolve_daily_path(dt: date, notes_root: Path) -> tuple[Path, bool]:
-    """Resolve the file backing the daily note for a date.
+def get_daily_note_path(dt: date, notebook: str | None = None) -> Path:
+    """Path of a notebook's daily for DT (default: the context notebook). See nb.core.daily."""
+    from nb.core.daily import daily_path
 
-    Args:
-        dt: The date the note is for
-        notes_root: Root directory for notes
-
-    Returns:
-        (path, is_weekly) - is_weekly is True when the path is a weekly file
-        holding one section per day rather than a file for this day alone.
-
-    """
-    from nb.core.notebooks import get_notebook_date_mode
-    from nb.utils.dates import get_week_folder_name
-
-    week_folder = get_week_folder_name(dt)
-    year_dir = notes_root / "daily" / str(dt.year)
-    per_day_path = year_dir / week_folder / f"{dt.isoformat()}.md"
-
-    # In weekly mode a pre-existing per-day file still wins: notes written
-    # before the notebook was switched must stay reachable at their own path.
-    if get_notebook_date_mode("daily") == "weekly" and not per_day_path.exists():
-        return year_dir / f"{week_folder}.md", True
-
-    return per_day_path, False
+    return daily_path(dt, notebook)
 
 
-def get_daily_note_path(dt: date, notes_root: Path | None = None) -> Path:
-    """Get the path for a daily note.
+def ensure_daily_note(dt: date, notebook: str | None = None) -> Path:
+    """A notebook's daily for DT, created on first use. See nb.core.daily."""
+    from nb.core.daily import ensure_daily
 
-    Honors the 'daily' notebook's configured date mode:
-      - daily:  daily/YYYY/Nov25-Dec01/YYYY-MM-DD.md (one file per day)
-      - weekly: daily/YYYY/Nov25-Dec01.md (one file per week, a section per day)
-    """
-    if notes_root is None:
-        notes_root = get_config().notes_root
-
-    return _resolve_daily_path(dt, notes_root)[0]
+    return ensure_daily(dt, notebook)
 
 
-def ensure_daily_note(dt: date, notes_root: Path | None = None) -> Path:
-    """Ensure a daily note exists, creating it if necessary.
+def append_to_daily_note(path: Path, content: str) -> None:
+    """Append CONTENT to a daily note as its own paragraph."""
+    from nb.core.daily import append_to_daily
 
-    In weekly mode this ensures the week's file exists and that it contains a
-    section for `dt`.
-
-    Returns the path to the note.
-    """
-    if notes_root is None:
-        notes_root = get_config().notes_root
-
-    path, is_weekly = _resolve_daily_path(dt, notes_root)
-
-    if is_weekly:
-        from nb.core.notebooks import ensure_weekly_note_section
-
-        is_new = not path.exists()
-        ensure_weekly_note_section("daily", path, dt)
-
-        if is_new:
-            from nb.core.git import auto_commit_file
-
-            auto_commit_file(path, notes_root=notes_root)
-
-        return path
-
-    if not path.exists():
-        # Create directory structure
-        path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Write template
-        content = create_daily_note_template(dt)
-        path.write_text(content, encoding="utf-8")
-
-        # Git auto-commit for new daily note
-        from nb.core.git import auto_commit_file
-
-        auto_commit_file(path, notes_root=notes_root)
-
-    return path
-
-
-def append_to_daily_note(path: Path, content: str, dt: date | None = None) -> None:
-    """Append content to a daily note, under the day's section in weekly notes.
-
-    A weekly note holds one section per day, and the day being written is not
-    always the last one - opening a past day appends its section at the end of
-    the file. Insert into that day's section rather than blindly appending.
-
-    Args:
-        path: Path to the daily note file
-        content: Content to append (a trailing newline is added)
-        dt: The day being written to (defaults to today)
-
-    """
-    from nb.core.notebooks import find_daily_section_range
-
-    if dt is None:
-        dt = date.today()
-
-    section = find_daily_section_range(path, dt)
-
-    if section is None:
-        # Per-day note (or a weekly file with no section for this day yet)
-        with path.open("a", encoding="utf-8") as f:
-            f.write(f"\n{content}\n")
-        return
-
-    _, end_idx = section
-    lines = path.read_text(encoding="utf-8").splitlines()
-    lines[end_idx:end_idx] = ["", content]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    append_to_daily(path, content)
 
 
 def create_note(
@@ -876,49 +780,12 @@ def list_notes(
 def list_daily_notes(
     start: date | None = None,
     end: date | None = None,
-    notes_root: Path | None = None,
+    notebook: str | None = None,
 ) -> list[Path]:
-    """List daily notes within a date range.
+    """A notebook's dailies (default: the context notebook) in [START, END], newest first."""
+    from nb.core.daily import list_dailies
 
-    Args:
-        start: Start date (inclusive)
-        end: End date (inclusive)
-        notes_root: Override notes root directory
-
-    Returns:
-        List of relative paths to daily notes, sorted by date descending.
-
-    """
-    if notes_root is None:
-        notes_root = get_config().notes_root
-
-    daily_path = notes_root / "daily"
-    if not daily_path.exists():
-        return []
-
-    from nb.utils.dates import parse_date_from_filename
-
-    notes = []
-    for md_file in daily_path.rglob("*.md"):
-        note_date = parse_date_from_filename(md_file.name)
-        if note_date is None:
-            continue
-
-        # Apply date filters
-        if start and note_date < start:
-            continue
-        if end and note_date > end:
-            continue
-
-        try:
-            relative = md_file.relative_to(notes_root)
-            notes.append((note_date, relative))
-        except ValueError:
-            pass
-
-    # Sort by date descending
-    notes.sort(key=lambda x: x[0], reverse=True)
-    return [path for _, path in notes]
+    return [path for _, path in list_dailies(notebook, start, end)]
 
 
 def list_notebook_notes_by_date(

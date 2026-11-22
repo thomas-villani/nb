@@ -104,7 +104,7 @@ def ctx_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Config:
         notes_root=notes_root,
         editor="echo",
         notebooks=[
-            NotebookConfig(name="daily", date_based=True),
+            NotebookConfig(name="daily"),
             NotebookConfig(name="tomato", path=repo),
             NotebookConfig(name="python", path=tmp_path / "python"),
         ],

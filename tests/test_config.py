@@ -32,17 +32,16 @@ class TestNotebookConfig:
     """Tests for NotebookConfig dataclass."""
 
     def test_internal_notebook(self):
-        nb = NotebookConfig(name="daily", date_based=True)
+        nb = NotebookConfig(name="daily")
 
         assert nb.name == "daily"
-        assert nb.date_based is True
         assert nb.todo_exclude is False
         assert nb.path is None
         assert nb.is_external is False
 
     def test_external_notebook(self):
         nb = NotebookConfig(
-            name="obsidian", date_based=False, path=Path("/external/vault")
+            name="obsidian", path=Path("/external/vault")
         )
 
         assert nb.is_external is True
@@ -175,7 +174,7 @@ class TestConfig:
         cfg = Config(
             notes_root=temp_notes_root,
             editor="vim",
-            notebooks=[NotebookConfig(name="daily", date_based=True)],
+            notebooks=[NotebookConfig(name="daily")],
         )
 
         assert cfg.notes_root == temp_notes_root
@@ -186,7 +185,6 @@ class TestConfig:
         nb = temp_config.get_notebook("daily")
         assert nb is not None
         assert nb.name == "daily"
-        assert nb.date_based is True
 
         assert temp_config.get_notebook("nonexistent") is None
 
@@ -273,19 +271,17 @@ class TestParseNotebooks:
         result = _parse_notebooks(data)
 
         assert len(result) == 3
-        # "daily" is date_based by default
-        assert result[0].date_based is True
-        assert result[1].date_based is False
+        assert [nb.name for nb in result][:1] == ["daily"]
 
     def test_dict_format(self):
         data = [
-            {"name": "daily", "date_based": True},
-            {"name": "projects", "date_based": False, "todo_exclude": True},
+            {"name": "daily", "date_based": True},  # legacy key, ignored
+            {"name": "projects", "todo_exclude": True},
         ]
         result = _parse_notebooks(data)
 
         assert len(result) == 2
-        assert result[0].date_based is True
+        assert result[0].name == "daily"
         assert result[1].todo_exclude is True
 
     def test_external_path(self):
@@ -342,8 +338,8 @@ class TestSaveConfig:
             notes_root=temp_notes_root,
             editor="code",
             notebooks=[
-                NotebookConfig(name="daily", date_based=True),
-                NotebookConfig(name="work", date_based=False, todo_exclude=True),
+                NotebookConfig(name="daily"),
+                NotebookConfig(name="work", todo_exclude=True),
             ],
         )
 
@@ -447,10 +443,9 @@ class TestAddNotebook:
     """Tests for add_notebook function."""
 
     def test_add_new_notebook(self, mock_config: Config, temp_notes_root: Path):
-        nb = add_notebook("new-notebook", date_based=True)
+        nb = add_notebook("new-notebook")
 
         assert nb.name == "new-notebook"
-        assert nb.date_based is True
         assert (temp_notes_root / "new-notebook").exists()
 
     def test_add_duplicate_raises(self, mock_config: Config):
@@ -535,31 +530,6 @@ class TestSetConfigValueBooleans:
         with pytest.raises(ValueError, match="Invalid boolean value"):
             set_config_value("todo.auto_complete_children", "trie")
 
-        # date_based accepts mode names as well as booleans, so it has its own message
-        with pytest.raises(ValueError, match="Invalid date mode"):
-            set_config_value("notebook.daily.date_based", "nope")
-
-    def test_date_based_accepts_modes(self, mock_config: Config, temp_notes_root: Path):
-        """date_based accepts none/daily/weekly in addition to booleans."""
-        from nb.config import load_config, set_config_value
-
-        config_path = temp_notes_root / ".nb" / "config.yaml"
-
-        assert set_config_value("notebook.daily.date_based", "weekly") is True
-        cfg = load_config(config_path)
-        assert cfg.get_notebook("daily").date_mode == "weekly"
-
-        assert set_config_value("notebook.daily.date_based", "daily") is True
-        cfg = load_config(config_path)
-        assert cfg.get_notebook("daily").date_mode == "daily"
-
-        assert set_config_value("notebook.daily.date_based", "none") is True
-        cfg = load_config(config_path)
-        assert cfg.get_notebook("daily").date_mode == "none"
-
-        assert set_config_value("notebook.daily.date_based", "true") is True
-        cfg = load_config(config_path)
-        assert cfg.get_notebook("daily").date_mode == "daily"
 
 
 class TestSerializeDataclassFields:
@@ -716,7 +686,7 @@ class TestLLMConfigSaveLoad:
         cfg = Config(
             notes_root=temp_notes_root,
             editor="code",
-            notebooks=[NotebookConfig(name="daily", date_based=True)],
+            notebooks=[NotebookConfig(name="daily")],
             llm=LLMConfig(
                 max_tokens=8192,
                 temperature=0.5,

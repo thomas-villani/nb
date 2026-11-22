@@ -41,9 +41,9 @@ def cli_config(tmp_path: Path):
         notes_root=notes_root,
         editor="echo",
         notebooks=[
-            NotebookConfig(name="daily", date_based=True),
-            NotebookConfig(name="projects", date_based=False),
-            NotebookConfig(name="work", date_based=False),
+            NotebookConfig(name="daily"),
+            NotebookConfig(name="projects"),
+            NotebookConfig(name="work"),
         ],
         date_format="%Y-%m-%d",
         time_format="%H:%M",

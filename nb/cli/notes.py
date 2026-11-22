@@ -12,7 +12,6 @@ from nb.cli.utils import (
     console,
     copy_to_clipboard,
     get_clipboard_content,
-    get_daily_open_line,
     get_notebook_display_info,
     get_stdin_content,
     open_or_show_note,
@@ -37,6 +36,7 @@ def register_note_commands(cli: click.Group) -> None:
     """Register all note-related commands with the CLI."""
     cli.add_command(today)
     cli.add_command(yesterday)
+    cli.add_command(week)
     cli.add_command(last_note)
     cli.add_command(history_cmd)
     cli.add_command(open_date)
@@ -51,75 +51,149 @@ def register_note_commands(cli: click.Group) -> None:
     cli.add_command(cp_cmd)
 
 
+_DAILY_NOTEBOOK_HELP = (
+    "Notebook (default: the current directory's, else the default notebook)"
+)
+
+
+def _print_carry_over(carried: list) -> None:
+    """Open todos from earlier dailies this week (see nb.core.daily.carry_over_todos)."""
+    if not carried:
+        return
+    from rich.markup import escape
+
+    console.print(f"[bold]Open from earlier this week ({len(carried)})[/bold]")
+    for item in carried:
+        box = "[^]" if item.todo.in_progress else "[ ]"
+        console.print(
+            f"  [dim]{item.day.strftime('%a')}[/dim]  {escape(box)} "
+            f"{escape(item.todo.content)}  [dim]{item.todo.id[:6]}[/dim]"
+        )
+    console.print()
+
+
+def _print_all_dailies(dt: date) -> None:
+    from nb.core.daily import notebooks_with_daily
+
+    found = notebooks_with_daily(dt)
+    if not found:
+        console.print(f"[dim]No dailies for {dt.isoformat()} in any notebook.[/dim]")
+        return
+    for name, path in found:
+        console.print(f"[bold cyan]{name}[/bold cyan]")
+        print_note(path)
+
+
+def _open_daily(
+    ctx: click.Context, dt: date, notebook: str | None, all_notebooks: bool
+) -> None:
+    from nb.cli.utils import resolve_cli_context
+    from nb.core.daily import carry_over_todos
+
+    if all_notebooks:
+        _print_all_dailies(dt)
+        return
+    nb_name = resolve_cli_context(notebook).notebook
+    path = ensure_daily_note(dt, nb_name)
+    carried = carry_over_todos(dt, nb_name)
+    show = ctx.obj and ctx.obj.get("show")
+    if show:
+        print_note(path)
+        _print_carry_over(carried)
+    else:
+        _print_carry_over(carried)
+        open_or_show_note(path, show=False)
+
+
 @click.command()
 @click.option(
-    "--notebook",
-    "-n",
-    help="Notebook to create today's note in",
-    shell_complete=complete_notebook,
+    "--notebook", "-n", help=_DAILY_NOTEBOOK_HELP, shell_complete=complete_notebook
+)
+@click.option(
+    "--all",
+    "-a",
+    "all_notebooks",
+    is_flag=True,
+    help="Show every notebook's daily for today.",
 )
 @click.pass_context
-def today(ctx: click.Context, notebook: str | None) -> None:
-    """Open today's note.
+def today(ctx: click.Context, notebook: str | None, all_notebooks: bool) -> None:
+    """Open today's daily note.
 
-    By default opens today's daily note. Use -n to specify a different notebook.
+    Dailies are per notebook (<notebook>/daily/YYYY-MM-DD.md): the one for the
+    notebook you're in, else the default notebook. Open todos from earlier dailies
+    this week are listed alongside.
 
     \b
     Examples:
-      nb today           # Today's note in 'daily'
-      nb today -n work   # Today's note in 'work' notebook
+      nb today           # Today's daily in the current notebook
+      nb today -n work   # Today's daily in 'work'
+      nb today --all     # Every notebook's daily for today
+      nb -s today        # Print instead of opening the editor
     """
-    from nb.core.notebooks import ensure_notebook_note, is_notebook_date_based
-
-    dt = date.today()
-
-    if notebook:
-        # Create today's note in specified notebook
-        if is_notebook_date_based(notebook):
-            path = ensure_notebook_note(notebook, dt=dt)
-        else:
-            # Pass both dt and name so template can use proper date formatting
-            path = ensure_notebook_note(notebook, dt=dt, name=dt.isoformat())
-    else:
-        path = ensure_daily_note(dt)
-
-    show = ctx.obj and ctx.obj.get("show")
-    open_or_show_note(path, show=show, line=get_daily_open_line(path, dt))
+    _open_daily(ctx, date.today(), notebook, all_notebooks)
 
 
 @click.command()
 @click.option(
-    "--notebook",
-    "-n",
-    help="Notebook to open yesterday's note in",
-    shell_complete=complete_notebook,
+    "--notebook", "-n", help=_DAILY_NOTEBOOK_HELP, shell_complete=complete_notebook
+)
+@click.option(
+    "--all",
+    "-a",
+    "all_notebooks",
+    is_flag=True,
+    help="Show every notebook's daily for yesterday.",
 )
 @click.pass_context
-def yesterday(ctx: click.Context, notebook: str | None) -> None:
-    """Open yesterday's daily note.
+def yesterday(ctx: click.Context, notebook: str | None, all_notebooks: bool) -> None:
+    """Open yesterday's daily note (see `nb today`)."""
+    _open_daily(ctx, date.today() - timedelta(days=1), notebook, all_notebooks)
 
-    By default opens yesterday's daily note. Use -n to specify a different notebook.
+
+@click.command(context_settings={"ignore_unknown_options": True})
+@click.argument("offset", type=int, default=0, required=False)
+@click.option(
+    "--notebook", "-n", help=_DAILY_NOTEBOOK_HELP, shell_complete=complete_notebook
+)
+@click.option(
+    "--all", "-a", "all_notebooks", is_flag=True, help="Every notebook's dailies."
+)
+def week(offset: int, notebook: str | None, all_notebooks: bool) -> None:
+    """Show this week's dailies, oldest first.
+
+    OFFSET picks another week: -1 is last week, -2 the one before.
 
     \b
     Examples:
-      nb yesterday           # Yesterday's note in 'daily'
-      nb yesterday -n work   # Yesterday's note in 'work' notebook
+      nb week            # This week in the current notebook
+      nb week -1         # Last week
+      nb week --all      # This week across all notebooks
     """
-    from nb.core.notebooks import ensure_notebook_note, is_notebook_date_based
+    from nb.cli.utils import resolve_cli_context
+    from nb.core.daily import week_bounds, week_dailies
 
-    dt = date.today() - timedelta(days=1)
-
-    if notebook:
-        # Create yesterday's note in specified notebook
-        if is_notebook_date_based(notebook):
-            path = ensure_notebook_note(notebook, dt=dt)
-        else:
-            path = ensure_notebook_note(notebook, name=dt.isoformat())
+    start, end = week_bounds(date.today(), offset)
+    if all_notebooks:
+        names = [nb.name for nb in get_config().notebooks]
     else:
-        path = ensure_daily_note(dt)
+        names = [resolve_cli_context(notebook).notebook]
 
-    show = ctx.obj and ctx.obj.get("show")
-    open_or_show_note(path, show=show, line=get_daily_open_line(path, dt))
+    header = f"Week of {start.strftime('%b %d')} - {end.strftime('%b %d, %Y')}"
+    console.print(f"[bold]{header}[/bold]\n")
+    shown = 0
+    for name in names:
+        days = week_dailies(name, start)
+        if not days:
+            continue
+        if all_notebooks:
+            console.print(f"[bold cyan]{name}[/bold cyan]")
+        for _, path in days:
+            print_note(path)
+            shown += 1
+    if not shown:
+        where = "any notebook" if all_notebooks else names[0]
+        console.print(f"[dim]No dailies this week in {where}.[/dim]")
 
 
 @click.command("last")
@@ -520,8 +594,8 @@ def open_date(
     - "last" to open the most recently modified note
     - A date like "2025-11-26" or "nov 26"
     - A relative date like "friday" or "last monday"
-    - A note name (when used with -n for non-date-based notebooks)
-    - A notebook/note path: "work/myproject", "daily/friday"
+    - A note name (with -n: a note in that notebook)
+    - A notebook/note path: "work/myproject", "work/friday"
     - A linked note alias (when used with -n for the linked note's notebook)
     - A path to a note file
 
@@ -532,7 +606,7 @@ def open_date(
     Examples:
       nb open last                # Open the last modified note
       nb open last -n work        # Open last modified note in 'work' notebook
-      nb open friday              # Open Friday's daily note
+      nb open friday              # Friday's daily in the current notebook
       nb open "last monday"       # Open last Monday's note
       nb open myproject -n ideas  # Open ideas/myproject.md
       nb open friday -n work      # Open Friday in work notebook
@@ -543,9 +617,7 @@ def open_date(
     """
     from rich.prompt import Confirm
 
-    from nb.core.notebooks import ensure_notebook_note, is_notebook_date_based
     from nb.core.notes import create_note, get_last_modified_note
-    from nb.utils.dates import parse_fuzzy_date
 
     show = ctx.obj and ctx.obj.get("show")
     config = get_config()
@@ -562,7 +634,7 @@ def open_date(
         return
 
     try:
-        path = resolve_note_ref(note_ref, notebook=notebook, create_if_date_based=True)
+        path = resolve_note_ref(note_ref, notebook=notebook, create_daily=True)
     except UserCancelled:
         console.print("[dim]Cancelled.[/dim]")
         raise SystemExit(1) from None
@@ -578,7 +650,7 @@ def open_date(
             note_ref,
             notebook=notebook,
             ensure_exists=False,
-            create_if_date_based=False,
+            create_daily=False,
             interactive=False,
         )
     except UserCancelled:
@@ -597,37 +669,15 @@ def open_date(
     # Prompt to create
     display_name = potential_path.name
     if Confirm.ask(f"Note '{display_name}' doesn't exist. Create it?", default=True):
-        # Determine how to create the note
-        # Parse notebook from resolved path or use provided notebook
-        resolved_notebook = notebook
-        if not resolved_notebook:
-            try:
-                rel = potential_path.relative_to(config.notes_root)
-                if len(rel.parts) > 1:
-                    resolved_notebook = rel.parts[0]
-            except ValueError:
-                pass
-
-        # Create the note
-        if resolved_notebook and is_notebook_date_based(resolved_notebook):
-            # Date-based: use ensure_notebook_note
-            parsed_date = parse_fuzzy_date(note_ref)
-            if parsed_date:
-                path = ensure_notebook_note(resolved_notebook, dt=parsed_date)
-            else:
-                # If date parsing failed, just create a blank note
-                path = create_note(potential_path.relative_to(config.notes_root))
-        else:
-            # Non-date-based: create with standard function
-            try:
-                rel_path = potential_path.relative_to(config.notes_root)
-            except ValueError:
-                # External path - can't create
-                console.print(
-                    f"[red]Cannot create note outside notes root: {potential_path}[/red]"
-                )
-                raise SystemExit(1) from None
-            path = create_note(rel_path)
+        # (Dates were already created as dailies by the first resolve.)
+        try:
+            rel_path = potential_path.relative_to(config.notes_root)
+        except ValueError:
+            console.print(
+                f"[red]Cannot create note outside notes root: {potential_path}[/red]"
+            )
+            raise SystemExit(1) from None
+        path = create_note(rel_path)
 
         if path and path.exists():
             console.print(f"[green]Created:[/green] {display_name}")
@@ -654,8 +704,8 @@ def show_note(note_ref: str | None, notebook: str | None) -> None:
     NOTE_REF can be:
     - A date like "2025-11-26" or "nov 26"
     - A relative date like "friday" or "last monday"
-    - A note name (when used with -n for non-date-based notebooks)
-    - A notebook/note path: "work/myproject", "daily/friday"
+    - A note name (with -n: a note in that notebook)
+    - A notebook/note path: "work/myproject", "work/friday"
     - A linked note alias (when used with -n for the linked note's notebook)
     - A path to a note file
     - Omitted to show today's note
@@ -674,7 +724,7 @@ def show_note(note_ref: str | None, notebook: str | None) -> None:
         note_ref = "today"
 
     try:
-        path = resolve_note_ref(note_ref, notebook=notebook, create_if_date_based=True)
+        path = resolve_note_ref(note_ref, notebook=notebook, create_daily=True)
     except UserCancelled:
         console.print("[dim]Cancelled.[/dim]")
         raise SystemExit(1) from None
@@ -707,7 +757,7 @@ def new_note(
     directory you're in, else the default notebook. A leading notebook name in PATH
     also works ("projects/roadmap").
 
-    Without PATH, opens today's note in a date-based notebook.
+    Without PATH, opens today's daily (as `nb today`).
 
     \b
     Examples:
@@ -717,20 +767,16 @@ def new_note(
     """
     from nb.cli.utils import get_display_path, resolve_cli_context
     from nb.core.context import split_notebook_ref
-    from nb.core.notebooks import ensure_notebook_note, is_notebook_date_based
 
     config = get_config()
 
     if not path:
-        if notebook:
-            nb_name = resolve_cli_context(notebook).notebook
-            if is_notebook_date_based(nb_name):
-                full_path = ensure_notebook_note(nb_name)
-                console.print(f"[green]Opening:[/green] {get_display_path(full_path)}")
-                open_note(full_path)
-                return
-        console.print("[yellow]Usage: nb new <name> [-n notebook[/section]][/yellow]")
-        raise SystemExit(1)
+        full_path = ensure_daily_note(
+            date.today(), resolve_cli_context(notebook).notebook
+        )
+        console.print(f"[green]Opening:[/green] {get_display_path(full_path)}")
+        open_note(full_path)
+        return
 
     # "projects/roadmap" with no -n: the first component names the notebook
     first, rest = split_notebook_ref(path)
@@ -795,7 +841,7 @@ def edit_note(path: str) -> None:
 @click.option(
     "--notebook",
     "-n",
-    help="Notebook to search for note (used with --note)",
+    help="Whose daily to append to (or where to find --note)",
 )
 @click.option(
     "--paste",
@@ -817,6 +863,8 @@ def log_to_note(
     plain: bool,
 ) -> None:
     """Append to a note with a timestamp (defaults to today's daily note).
+
+    The daily is the current notebook's (see `nb today`); -n picks another.
 
     Prepends a timestamp using configured date_format and time_format, unless
     --plain is given. Accepts text as an argument, from stdin (piped input), or from
@@ -883,17 +931,11 @@ def log_to_note(
 
         console.print(f"[green]Logged to {resolved_path.name}[/green]")
     else:
-        # Default: add to today's daily note
-        if notebook:
-            console.print(
-                "[yellow]Warning: --notebook/-n ignored without --note[/yellow]"
-            )
+        # Default: today's daily in the context notebook
+        from nb.cli.utils import resolve_cli_context
 
-        dt = date.today()
-        path = ensure_daily_note(dt)
-
-        # Append the timestamped content (under today's section in weekly notes)
-        append_to_daily_note(path, timestamped_content, dt)
+        path = ensure_daily_note(date.today(), resolve_cli_context(notebook).notebook)
+        append_to_daily_note(path, timestamped_content)
 
         console.print(f"[green]Logged to {path.name}[/green]")
 
@@ -1150,7 +1192,7 @@ def list_notes_cmd(
             # Filter specific notebook by date
             notes = list_notebook_notes_by_date(notebook, start=start, end=end)
         else:
-            # Default to daily notes
+            # Default: the context notebook's dailies
             notes = list_daily_notes(start=start, end=end)
 
         # Apply section filters
@@ -1485,7 +1527,7 @@ def mv_cmd(source_ref: str, dest_ref: str, force: bool) -> None:
     SOURCE_REF and DEST_REF can be:
     - notebook/note format (e.g., work/project -> archive/project)
     - Just a note name with notebook context
-    - A date reference for date-based notebooks
+    - A date (that day's daily)
 
     Moving a note will:
     - Move the file to the new location
@@ -1552,7 +1594,7 @@ def cp_cmd(source_ref: str, dest_ref: str) -> None:
     SOURCE_REF and DEST_REF can be:
     - notebook/note format (e.g., work/template -> work/new-project)
     - Just a note name with notebook context
-    - A date reference for date-based notebooks
+    - A date (that day's daily)
 
     Copying a note will:
     - Create a copy at the new location

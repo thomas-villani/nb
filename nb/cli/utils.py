@@ -22,7 +22,6 @@ from rich.progress import (
 from nb.config import get_config, init_config
 
 if TYPE_CHECKING:
-    from datetime import date
 
     from nb.core.context import NotebookContext
 
@@ -655,31 +654,19 @@ def open_or_show_note(path: Path, show: bool = False, line: int | None = None) -
         open_note(path, line=line)
 
 
-def get_daily_open_line(path: Path, dt: date) -> int | None:
-    """Line number to open a daily note at.
-
-    For weekly notes this is the day's section header, so the editor lands on
-    the current day rather than the top of the week. None for per-day notes.
-    """
-    from nb.core.notebooks import find_daily_section_range
-
-    section = find_daily_section_range(path, dt)
-    return section[0] + 1 if section else None
-
-
 def resolve_note_ref(
     note_ref: str,
     notebook: str | None = None,
     ensure_exists: bool = True,
-    create_if_date_based: bool = False,
+    create_daily: bool = False,
     interactive: bool = True,
 ) -> Path | None:
     """Unified note resolution handling all cases.
 
     Resolves a note reference to an absolute path, handling:
-    - Linked note aliases (from 'nb link')
+    - Member aliases (from `nb add`)
     - notebook/note format parsing
-    - Date-based notebooks (e.g., "friday" -> daily note for Friday)
+    - Dates ("friday" -> that day's daily in the notebook, or in the context notebook)
     - Fuzzy matching for note names
     - Path with/without .md extension
 
@@ -687,14 +674,13 @@ def resolve_note_ref(
         note_ref: The note reference. Can be:
             - A linked note alias (e.g., "nbtodo")
             - A notebook/note format (e.g., "daily/friday")
-            - A date string for date-based notebooks (e.g., "friday", "nov 26")
+            - A date string (e.g., "friday", "nov 26")
             - A path relative to notes_root (e.g., "projects/ideas")
-        notebook: Optional notebook context. If provided:
-            - For date-based notebooks, note_ref is parsed as a date.
-            - For non-date-based notebooks, note_ref is treated as a note name.
+        notebook: Optional notebook. note_ref is a note name in it, else a date
+            for its daily.
         ensure_exists: If True, return None for non-existent notes.
             If False, return the resolved path even if the file doesn't exist.
-        create_if_date_based: If True and notebook is date-based, create the note
+        create_daily: If True and note_ref is a date, create the daily
             if it doesn't exist.
         interactive: If True, prompt user to select from fuzzy matches.
 
@@ -702,11 +688,8 @@ def resolve_note_ref(
         Absolute path to the note, or None if not found.
     """
     from nb.core.links import get_linked_note_in_notebook
-    from nb.core.notebooks import (
-        ensure_notebook_note,
-        get_notebook_note_path,
-        is_notebook_date_based,
-    )
+    from nb.core.notebooks import get_notebook_note_path
+    from nb.core.notes import ensure_daily_note, get_daily_note_path
     from nb.utils.dates import parse_fuzzy_date
 
     config = get_config()
@@ -732,56 +715,31 @@ def resolve_note_ref(
         if linked:
             return linked.path
 
-        # Handle date-based vs non-date-based notebooks
-        if is_notebook_date_based(notebook):
-            # First, try to find an exact file match (e.g., for transcript files)
-            # This handles cases like "2025-12-01_bizdev-weekly" which shouldn't
-            # be parsed as just the date "2025-12-01"
-            nb_path = config.get_notebook_path(notebook)
-            if nb_path:
-                # Search for exact filename match in the notebook
-                exact_matches = list(nb_path.rglob(f"{note_ref}.md"))
-                if not exact_matches:
-                    # Try without .md extension in case note_ref already has it
-                    if note_ref.endswith(".md"):
-                        exact_matches = list(nb_path.rglob(note_ref))
-                if exact_matches:
-                    return exact_matches[0]
-
-            # Fall back to date parsing
-            parsed = parse_fuzzy_date(note_ref)
-            if parsed:
-                if create_if_date_based:
-                    return ensure_notebook_note(notebook, dt=parsed)
-                else:
-                    note_path = get_notebook_note_path(notebook, dt=parsed)
-                    if ensure_exists and not note_path.exists():
-                        return None
-                    return note_path
-            else:
-                console.print(f"[red]Could not parse date: {note_ref}[/red]")
-                return None
-        else:
-            # Non-date-based notebook: treat note_ref as a name
-            try:
-                note_path = get_notebook_note_path(notebook, name=note_ref)
-            except ValueError as e:
-                console.print(f"[red]{e}[/red]")
-                return None
-
-            if not note_path.exists():
-                # Try fuzzy matching
-                resolved_path = resolve_note(
-                    note_ref, notebook=notebook, interactive=interactive
-                )
-                if resolved_path:
-                    # Convert to absolute if needed
-                    if not resolved_path.is_absolute():
-                        resolved_path = config.notes_root / resolved_path
-                    return resolved_path
-                if ensure_exists:
-                    return None
+        # A note of that name in the notebook wins over a date reading, so
+        # "2025-12-01_bizdev-weekly" isn't taken for the date 2025-12-01
+        note_path = get_notebook_note_path(notebook, note_ref)
+        if note_path.exists():
             return note_path
+
+        parsed = parse_fuzzy_date(note_ref)
+        if parsed:
+            if create_daily:
+                return ensure_daily_note(parsed, notebook)
+            daily = get_daily_note_path(parsed, notebook)
+            if ensure_exists and not daily.exists():
+                return None
+            return daily
+
+        resolved_path = resolve_note(
+            note_ref, notebook=notebook, interactive=interactive
+        )
+        if resolved_path:
+            if not resolved_path.is_absolute():
+                resolved_path = config.notes_root / resolved_path
+            return resolved_path
+        if ensure_exists:
+            return None
+        return note_path
 
     # No notebook specified - check various possibilities
 
@@ -791,19 +749,17 @@ def resolve_note_ref(
         return note_path
 
     # Search for exact filename match anywhere in notes_root
-    # This handles cases like "2025-12-01_bizdev-weekly" which is nested in week folders
+    # Handles names like "2025-12-01_bizdev-weekly" in subfolders
     exact_matches = list(config.notes_root.rglob(f"{note_ref}.md"))
     if not exact_matches and note_ref.endswith(".md"):
         exact_matches = list(config.notes_root.rglob(note_ref))
     if exact_matches:
         return exact_matches[0]
 
-    # Try to parse as a date (for daily notes)
+    # A date: that day's daily in the context notebook
     parsed = parse_fuzzy_date(note_ref)
     if parsed:
-        from nb.core.notes import ensure_daily_note, get_daily_note_path
-
-        if create_if_date_based:
+        if create_daily:
             return ensure_daily_note(parsed)
         else:
             daily_path = get_daily_note_path(parsed)

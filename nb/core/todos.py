@@ -1074,43 +1074,37 @@ def remove_todo_due_date(
     return actual_line
 
 
-def add_todo_to_daily_note(text: str, dt: date | None = None) -> Todo:
+def add_todo_to_daily_note(
+    text: str, dt: date | None = None, notebook: str | None = None
+) -> Todo:
     """Add a new todo to a daily note.
 
     Args:
         text: The todo text (can include @due, @priority, #tags)
         dt: The date of the daily note (defaults to today)
+        notebook: Whose daily (default: the context notebook, see nb.core.daily)
 
     Returns:
         The created Todo object.
 
     """
-    from nb.core.notebooks import find_daily_section_range
     from nb.core.notes import ensure_daily_note
 
     if dt is None:
         dt = date.today()
 
     # Get the daily note path (creates if needed)
-    note_path = ensure_daily_note(dt)
+    note_path = ensure_daily_note(dt, notebook)
 
-    # Read current content
-    content = note_path.read_text(encoding="utf-8")
-    lines = content.splitlines()
-
-    # In a weekly note, insert into this day's section - the end of the file
-    # belongs to whichever day was opened last, which need not be `dt`.
-    section = find_daily_section_range(note_path, dt)
-    insert_idx = section[1] if section else len(lines)
-    # Matches the heading the indexer will attribute this todo to
-    day_section = dt.strftime(get_config().daily_title_format) if section else None
-
-    lines.insert(insert_idx, f"- [ ] {text}")
-    line_number = insert_idx + 1
+    lines = note_path.read_text(encoding="utf-8").splitlines()
+    lines.append(f"- [ ] {text}")
+    line_number = len(lines)
 
     note_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     # Create and return Todo object
+    from nb.core.note_parser import get_notebook_for_path
+
     clean_content = clean_todo_content(text)
 
     source = TodoSource(
@@ -1132,10 +1126,9 @@ def add_todo_to_daily_note(text: str, dt: date | None = None) -> Todo:
         priority=parse_priority(text),
         tags=parse_tags(text),
         owner=parse_owner(text),
-        notebook="daily",
+        notebook=get_notebook_for_path(note_path) or None,
         parent_id=None,
         children=[],
-        section=day_section,
     )
 
     # Insert into database immediately

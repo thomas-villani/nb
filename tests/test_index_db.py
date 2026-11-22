@@ -29,7 +29,7 @@ def mock_config_for_rebuild(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     cfg = Config(
         notes_root=notes_root,
         editor="echo",
-        notebooks=[NotebookConfig(name="daily", date_based=True)],
+        notebooks=[NotebookConfig(name="daily")],
     )
 
     config_module.reset_config()

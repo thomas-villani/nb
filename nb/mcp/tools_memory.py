@@ -101,7 +101,7 @@ def remember(
     tags: list[str] | None = None,
 ) -> str:
     """Append a memory to the memory notebook's note for today."""
-    from nb.core.notebooks import ensure_notebook_note, is_notebook_date_based
+    from nb.core.daily import ensure_daily
     from nb.core.notes import _reindex_note_after_edit
 
     content = (content or "").strip()
@@ -111,11 +111,8 @@ def remember(
     today = date.today()
     nb_name = ctx.memory_notebook
 
-    # Resolve today's note in the memory notebook (mirrors `nb today` behaviour).
-    if is_notebook_date_based(nb_name):
-        path = ensure_notebook_note(nb_name, dt=today)
-    else:
-        path = ensure_notebook_note(nb_name, dt=today, name=today.isoformat())
+    # Today's daily in the memory notebook (as `nb today -n <memory notebook>`)
+    path = ensure_daily(today, nb_name)
 
     text = path.read_text(encoding="utf-8")
     text = provenance.ensure_agent_frontmatter(text)

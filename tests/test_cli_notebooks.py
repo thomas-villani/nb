@@ -52,15 +52,6 @@ class TestNotebooksCreate:
         # Verify directory was created
         assert (mock_cli_config.notes_root / "ideas").exists()
 
-    def test_create_date_based_notebook(
-        self, cli_runner: CliRunner, mock_cli_config: Config
-    ):
-        """Test creating a date-based notebook."""
-        result = cli_runner.invoke(
-            cli, ["notebooks", "create", "journal", "--date-based"]
-        )
-        assert result.exit_code == 0
-        assert "daily" in result.output.lower()
 
     def test_create_todo_exclude_notebook(
         self, cli_runner: CliRunner, mock_cli_config: Config

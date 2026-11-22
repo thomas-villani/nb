@@ -8,7 +8,6 @@ from nb.utils.dates import (
     format_date,
     get_month_range,
     get_relative_date_label,
-    get_week_folder_name,
     get_week_range,
     get_weeks_ago,
     is_date_in_range,
@@ -16,7 +15,6 @@ from nb.utils.dates import (
     parse_date_range,
     parse_fuzzy_date,
     parse_fuzzy_date_future,
-    parse_week_folder_name,
 )
 
 
@@ -262,48 +260,6 @@ class TestGetWeekRange:
         start, end = get_week_range(dt)
         assert start == date(2025, 11, 24)
         assert end == dt
-
-
-class TestGetWeekFolderName:
-    """Tests for get_week_folder_name function."""
-
-    def test_same_month(self):
-        dt = date(2025, 11, 26)  # Wed in week Nov24-Nov30
-        result = get_week_folder_name(dt)
-        assert result == "Nov24-Nov30"
-
-    def test_cross_month(self):
-        dt = date(2025, 11, 28)  # Fri in week Nov24-Nov30
-        result = get_week_folder_name(dt)
-        assert result == "Nov24-Nov30"
-
-        # A week that crosses Dec
-        dt = date(2025, 12, 1)  # Mon
-        result = get_week_folder_name(dt)
-        assert result == "Dec01-Dec07"
-
-
-class TestParseWeekFolderName:
-    """Tests for parse_week_folder_name function."""
-
-    def test_same_month(self):
-        result = parse_week_folder_name("Nov24-Nov30", 2025)
-        assert result is not None
-        start, end = result
-        assert start == date(2025, 11, 24)
-        assert end == date(2025, 11, 30)
-
-    def test_cross_year(self):
-        result = parse_week_folder_name("Dec29-Jan04", 2025)
-        assert result is not None
-        start, end = result
-        assert start == date(2025, 12, 29)
-        assert end == date(2026, 1, 4)
-
-    def test_invalid_format(self):
-        assert parse_week_folder_name("invalid", 2025) is None
-        assert parse_week_folder_name("Nov-Dec", 2025) is None
-        assert parse_week_folder_name("11-24-11-30", 2025) is None
 
 
 class TestGetWeeksAgo:

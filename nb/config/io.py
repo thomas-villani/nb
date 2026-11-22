@@ -198,13 +198,12 @@ def _serialize_dataclass_fields(
 def _serialize_notebook(nb: NotebookConfig) -> dict[str, Any]:
     """Serialize a NotebookConfig to a dict.
 
-    Always includes: name, date_based
+    Always includes: name
     Conditionally includes: todo_exclude (if True), path, color, icon, sections (if not None/empty)
 
     """
     result: dict[str, Any] = {
         "name": nb.name,
-        "date_based": nb.date_based,
     }
     if nb.todo_exclude:
         result["todo_exclude"] = True
@@ -425,7 +424,6 @@ def init_config(notes_root: Path | None = None) -> Config:
 
 def add_notebook(
     name: str,
-    date_based: str | bool = False,
     todo_exclude: bool = False,
     path: Path | None = None,
     color: str | None = None,
@@ -435,8 +433,6 @@ def add_notebook(
 
     Args:
         name: Name of the notebook
-        date_based: Date organization mode - False/"none" for flat, True/"daily" for daily,
-                   or "weekly" for weekly notes with daily sections
         todo_exclude: Whether to exclude from nb todo by default
         path: External path (None for internal notebook)
         color: Display color for the notebook
@@ -461,7 +457,6 @@ def add_notebook(
     # Create the notebook config
     nb = NotebookConfig(
         name=name,
-        date_based=date_based,
         todo_exclude=todo_exclude,
         path=path,
         color=color,

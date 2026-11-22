@@ -42,10 +42,10 @@ def completion_config(tmp_path: Path):
         notes_root=notes_root,
         editor="echo",
         notebooks=[
-            NotebookConfig(name="daily", date_based=True),
-            NotebookConfig(name="projects", date_based=False),
-            NotebookConfig(name="work", date_based=False),
-            NotebookConfig(name="personal", date_based=False),
+            NotebookConfig(name="daily"),
+            NotebookConfig(name="projects"),
+            NotebookConfig(name="work"),
+            NotebookConfig(name="personal"),
         ],
         todo_views=[
             TodoViewConfig(name="work-focus", filters={"notebooks": ["work"]}),

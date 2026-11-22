@@ -62,10 +62,10 @@ def _parse_notebooks(data: list[Any]) -> list[NotebookConfig]:
     for item in data:
         if isinstance(item, str):
             # Old format: just a string name
-            # "daily" is date-based by default for backwards compatibility
-            result.append(NotebookConfig(name=item, date_based=(item == "daily")))
+            result.append(NotebookConfig(name=item))
         elif isinstance(item, dict):
-            # New format: dict with name and optional settings
+            # Dict with name and optional settings. A legacy `date_based` key is
+            # ignored: every notebook now has flat dailies (nb.core.daily).
             ext_path = None
             if "path" in item:
                 ext_path = expand_path(item["path"])
@@ -84,7 +84,6 @@ def _parse_notebooks(data: list[Any]) -> list[NotebookConfig]:
             result.append(
                 NotebookConfig(
                     name=item["name"],
-                    date_based=item.get("date_based", False),
                     todo_exclude=item.get("todo_exclude", False),
                     path=ext_path,
                     color=item.get("color"),

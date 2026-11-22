@@ -94,7 +94,7 @@ def test_capture_todo_to_notebook(mock_config) -> None:
     summary = capture_text("ship the thing", notebook="projects")
 
     assert summary == f"Added todo to projects/{today}.md"
-    note = mock_config.notes_root / "projects" / f"{today}.md"
+    note = mock_config.notes_root / "projects" / "daily" / f"{today}.md"
     assert note.exists()
     assert "- [ ] ship the thing" in note.read_text(encoding="utf-8")
 

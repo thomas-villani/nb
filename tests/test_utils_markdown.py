@@ -8,7 +8,6 @@ from pathlib import Path
 from nb.utils.markdown import (
     H1_PATTERN,
     WIKI_LINK_PATTERN,
-    create_daily_note_template,
     create_note_template,
     extract_date,
     extract_tags,
@@ -356,13 +355,3 @@ class TestCreateNoteTemplate:
         assert "# Notes - Wednesday, November 26, 2025" in result
 
 
-class TestCreateDailyNoteTemplate:
-    """Tests for create_daily_note_template function."""
-
-    def test_daily_template(self):
-        result = create_daily_note_template(date(2025, 11, 26))
-
-        assert "---" in result
-        assert "date:" in result
-        # Default format includes day of week from config.daily_title_format
-        assert "# Wednesday, November 26, 2025" in result

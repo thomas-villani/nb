@@ -161,7 +161,7 @@ def resolve_target(
         # Try parsing as fuzzy date first (today, yesterday, etc.)
         parsed_date = parse_fuzzy_date(target)
         if parsed_date:
-            note_path = get_daily_note_path(parsed_date, notes_root)
+            note_path = get_daily_note_path(parsed_date, notebook)
             if not note_path.exists():
                 raise ValueError(f"No daily note exists for {parsed_date.isoformat()}")
             notes = [_load_note_source(note_path, notes_root)]
@@ -210,7 +210,7 @@ def resolve_target(
 
     # Priority 4: No target - default to today's daily note
     today = date.today()
-    note_path = get_daily_note_path(today, notes_root)
+    note_path = get_daily_note_path(today, notebook)
     if not note_path.exists():
         raise ValueError("No daily note exists for today. Create one with 'nb today'.")
     notes = [_load_note_source(note_path, notes_root)]
@@ -632,7 +632,7 @@ def append_summary_to_note(
 
     # Resolve target note
     if note_path is None or note_path == "today":
-        note_path = ensure_daily_note(date.today(), notes_root)
+        note_path = ensure_daily_note(date.today())
     else:
         if isinstance(note_path, str):
             note_path = Path(note_path)

@@ -265,15 +265,16 @@ class TestLogPlainCommand:
         assert result.exit_code == 1
         assert "Note not found" in result.output
 
-    def test_log_plain_notebook_ignored_without_note(
+    def test_log_plain_to_notebook_daily(
         self, cli_runner: CliRunner, mock_cli_config: Config
     ):
-        """Warning when --notebook used without --note."""
-        result = cli_runner.invoke(cli, ["log", "--plain", "Some text", "-n", "work"])
+        """-n without --note appends to that notebook's daily."""
+        from datetime import date
 
-        # Should still succeed (adds to daily)
-        assert result.exit_code == 0
-        assert "Warning" in result.output
+        result = cli_runner.invoke(cli, ["log", "--plain", "Some text", "-n", "work"])
+        assert result.exit_code == 0, result.output
+        daily = mock_cli_config.notes_root / "work" / "daily" / f"{date.today()}.md"
+        assert "Some text" in daily.read_text(encoding="utf-8")
 
 
 class TestAliases:

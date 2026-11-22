@@ -32,6 +32,7 @@ LAZY_COMMANDS: dict[str, tuple[str, str]] = {
             "open",
             "show",
             "today",
+            "week",
             "where",
             "yesterday",
         ),

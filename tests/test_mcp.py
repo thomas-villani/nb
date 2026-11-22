@@ -95,7 +95,6 @@ def test_remember_auto_creates_memory_notebook(mock_cli_config: Config) -> None:
     ensure_memory_notebook("brain")
     nb = mock_cli_config.get_notebook("brain")
     assert nb is not None
-    assert nb.date_based is True
 
 
 def test_remember_appends_multiple_blocks(mcp_ctx: MemoryContext) -> None:

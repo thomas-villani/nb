@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
 
 from nb.config import get_config
@@ -185,71 +184,17 @@ def get_notebook_stats(notebook: str, notes_root: Path | None = None) -> dict[st
     }
 
 
-def get_notebook_date_mode(notebook: str) -> str:
-    """Get the date mode for a notebook.
-
-    Args:
-        notebook: Name of the notebook
-
-    Returns:
-        'none' for flat structure (one file per note)
-        'daily' for daily structure (one file per day)
-        'weekly' for weekly structure (one file per week with daily sections)
-
-    """
-    config = get_config()
-    nb_config = config.get_notebook(notebook)
-    if nb_config:
-        return nb_config.date_mode
-    # Default: only "daily" notebook name uses daily mode
-    return "daily" if notebook == "daily" else "none"
-
-
-def is_notebook_date_based(notebook: str) -> bool:
-    """Check if a notebook uses date-based organization.
-
-    Args:
-        notebook: Name of the notebook
-
-    Returns:
-        True if the notebook uses date-based structure (daily or weekly).
-
-    """
-    return get_notebook_date_mode(notebook) != "none"
-
-
 def get_default_transcript_notebook() -> str:
-    """Get the default notebook for transcripts and recordings.
-
-    Selection priority:
-    1. "daily" notebook if it exists in config
-    2. First date-based notebook found
-    3. First notebook in config
-
-    Returns:
-        Name of the default notebook for transcripts.
+    """Notebook for transcripts and recordings without a target: the default notebook.
 
     Raises:
         ValueError: If no notebooks are configured.
 
     """
-    config = get_config()
-
-    if not config.notebooks:
+    name = get_config().effective_default_notebook()
+    if name is None:
         raise ValueError("No notebooks configured. Run 'nb init' to set up notebooks.")
-
-    # Priority 1: "daily" notebook if configured
-    daily_nb = config.get_notebook("daily")
-    if daily_nb:
-        return "daily"
-
-    # Priority 2: First date-based notebook
-    for nb in config.notebooks:
-        if nb.date_based:
-            return nb.name
-
-    # Priority 3: First notebook
-    return config.notebooks[0].name
+    return name
 
 
 def get_notebook_for_file(path: Path) -> str | None:
@@ -472,246 +417,18 @@ def merge_notebook(
     return moves
 
 
-def get_notebook_note_path(
-    notebook: str,
-    dt: date | None = None,
-    name: str | None = None,
-) -> Path:
-    """Get the path for a note in a notebook.
-
-    For daily notebooks, creates path like: base/YYYY/Nov25-Dec01/YYYY-MM-DD.md
-    (organized by work week, Monday-Sunday, one file per day)
-
-    For weekly notebooks, creates path like: base/YYYY/Nov25-Dec01.md
-    (one file per week with daily sections)
-
-    For flat notebooks, creates path like: base/name.md
-
-    Args:
-        notebook: Name of the notebook
-        dt: Date for date-based notebooks (defaults to today)
-        name: Filename for flat notebooks (required if not date-based)
-
-    Returns:
-        Full path to the note file.
-
-    Raises:
-        ValueError: If name is required but not provided, or notebook doesn't exist.
-
-    """
-    from nb.utils.dates import get_week_folder_name
-
-    config = get_config()
-    nb_config = config.get_notebook(notebook)
-    date_mode = get_notebook_date_mode(notebook)
-
-    # Determine base path (external path or notes_root/notebook)
-    if nb_config and nb_config.is_external:
-        if not nb_config.path:
-            raise ValueError(f"External notebook '{notebook}' has no path configured")
-        base_path = nb_config.path
-    else:
-        base_path = config.notes_root / notebook
-
-    if date_mode == "daily":
-        if dt is None:
-            dt = date.today()
-        week_folder = get_week_folder_name(dt)
-        return base_path / str(dt.year) / week_folder / f"{dt}.md"
-    elif date_mode == "weekly":
-        if dt is None:
-            dt = date.today()
-        week_folder = get_week_folder_name(dt)
-        # Single file per week: weekly/2025/Nov25-Dec01.md
-        return base_path / str(dt.year) / f"{week_folder}.md"
-    else:
-        # Flat structure ("none" mode)
-        if name is None:
-            raise ValueError(f"Name required for non-date-based notebook: {notebook}")
-        # Ensure .md extension
-        if not name.endswith(".md"):
-            name = f"{name}.md"
-        return base_path / name
+def get_notebook_note_path(notebook: str, name: str) -> Path:
+    """Path of note NAME (relative, `.md` optional) in NOTEBOOK. Dailies: nb.core.daily."""
+    if not name.endswith(".md"):
+        name = f"{name}.md"
+    return get_config().notebook_dir(notebook) / name
 
 
-def ensure_notebook_note(
-    notebook: str,
-    dt: date | None = None,
-    name: str | None = None,
-) -> Path:
-    """Ensure a note exists in a notebook, creating it if necessary.
-
-    For daily notebooks, creates a note file with a date header.
-    For weekly notebooks, creates/updates a weekly note with daily sections.
-    For flat notebooks, creates an empty note with a title.
-
-    Args:
-        notebook: Name of the notebook
-        dt: Date for date-based notebooks (defaults to today)
-        name: Filename for flat notebooks (required if not date-based)
-
-    Returns:
-        Path to the note file.
-
-    """
-    path = get_notebook_note_path(notebook, dt=dt, name=name)
-
-    # Weekly notebooks need special handling - append section if needed
-    if get_notebook_date_mode(notebook) == "weekly":
-        return ensure_weekly_note_section(notebook, path, dt)
-
+def ensure_notebook_note(notebook: str, name: str) -> Path:
+    """Note NAME in NOTEBOOK, created with a title from the filename if missing."""
+    path = get_notebook_note_path(notebook, name)
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-
-        config = get_config()
-
-        if is_notebook_date_based(notebook) or dt is not None:
-            # Use date-based template when notebook is date-based OR when dt is explicitly provided
-            # (e.g., from `nb today -n <non-date-based-notebook>`)
-            if dt is None:
-                dt = date.today()
-            # Create daily note with header
-            path.write_text(
-                f"---\ndate: {dt}\n---\n\n# {dt.strftime(config.daily_title_format)}\n\n",
-                encoding="utf-8",
-            )
-        else:
-            # Create note with title from filename
-            title = path.stem.replace("-", " ").replace("_", " ").title()
-            path.write_text(
-                f"---\ntitle: {title}\n---\n\n# {title}\n\n",
-                encoding="utf-8",
-            )
-
+        title = path.stem.replace("-", " ").replace("_", " ").title()
+        path.write_text(f"---\ntitle: {title}\n---\n\n# {title}\n\n", encoding="utf-8")
     return path
-
-
-def get_daily_section_header(dt: date) -> str:
-    """Return the day-section header used inside a weekly note.
-
-    e.g. "## Tuesday, July 28, 2026" (follows config.daily_title_format).
-    """
-    config = get_config()
-    return f"## {dt.strftime(config.daily_title_format)}"
-
-
-def find_daily_section_range(path: Path, dt: date) -> tuple[int, int] | None:
-    """Locate a day's section inside a weekly note.
-
-    Args:
-        path: Path to the weekly note file
-        dt: The day whose section to find
-
-    Returns:
-        (header_idx, end_idx) as 0-based line indices, where end_idx is the line
-        the section ends *before* (exclusive, trailing blank lines trimmed).
-        None if the file has no section for that day.
-
-    """
-    if not path.exists():
-        return None
-
-    header = get_daily_section_header(dt)
-    lines = path.read_text(encoding="utf-8").splitlines()
-
-    header_idx = None
-    for i, line in enumerate(lines):
-        if line.strip() == header:
-            header_idx = i
-            break
-
-    if header_idx is None:
-        return None
-
-    # The section runs until the next heading of the same or higher level (## or #)
-    end_idx = len(lines)
-    for i in range(header_idx + 1, len(lines)):
-        stripped = lines[i].lstrip()
-        if stripped.startswith("## ") or (
-            stripped.startswith("# ") and not stripped.startswith("## ")
-        ):
-            end_idx = i
-            break
-
-    # Trim trailing blank lines so inserted content sits under the last entry
-    while end_idx > header_idx + 1 and not lines[end_idx - 1].strip():
-        end_idx -= 1
-
-    return header_idx, end_idx
-
-
-def ensure_weekly_note_section(
-    notebook: str,
-    path: Path,
-    dt: date | None = None,
-) -> Path:
-    """Ensure a weekly note exists with today's section.
-
-    Creates the weekly file if it doesn't exist, and appends
-    today's section if it's not already present.
-
-    Args:
-        notebook: Name of the notebook
-        path: Path to the weekly note file
-        dt: Date for the daily section (defaults to today)
-
-    Returns:
-        Path to the weekly note file.
-
-    """
-    config = get_config()
-    if dt is None:
-        dt = date.today()
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    # Generate the daily section header using the configured format
-    daily_header = get_daily_section_header(dt)
-
-    if not path.exists():
-        # Create new weekly file with initial content
-        content = _create_weekly_note_template(dt, config)
-        content += f"\n{daily_header}\n\n"
-        path.write_text(content, encoding="utf-8")
-    else:
-        # Check if today's section already exists
-        existing_content = path.read_text(encoding="utf-8")
-        if daily_header not in existing_content:
-            # Append today's section at the end
-            with path.open("a", encoding="utf-8") as f:
-                f.write(f"\n{daily_header}\n\n")
-
-    return path
-
-
-def _create_weekly_note_template(dt: date, config) -> str:
-    """Generate template for a weekly note file.
-
-    Creates frontmatter with week info and a week title header.
-
-    Args:
-        dt: A date within the week
-        config: Application config
-
-    Returns:
-        String content for the weekly note template.
-
-    """
-    from nb.utils.dates import get_week_folder_name, get_week_range
-    from nb.utils.markdown import generate_frontmatter
-
-    start, end = get_week_range(dt)
-    week_folder = get_week_folder_name(dt)
-
-    # Format week title: "Week of November 25 - December 1, 2025"
-    week_title = f"Week of {start.strftime('%B %d')} - {end.strftime('%B %d, %Y')}"
-
-    meta = {
-        "date": start.isoformat(),
-        "week": week_folder,
-    }
-
-    content = generate_frontmatter(meta)
-    content += f"# {week_title}\n"
-
-    return content

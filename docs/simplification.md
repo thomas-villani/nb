@@ -358,8 +358,8 @@ Carried into later stages:
   `pinned_notes` tables, the `Attachment` model and `@attach:` parsing, `shared`/`subdir`
   notebook fields.
 - **Deferred**: `todo_exclude` (notebook, section, frontmatter) still filters `nb todo` until
-  stage 4. `nb notebooks create/merge` still exist alongside `nb init`. Weekly mode and nested
-  daily paths remain until stage 3. `nb today` does not use the context yet (stage 3).
+  stage 4. `nb notebooks create/merge` still exist alongside `nb init`. (Weekly mode, nested
+  daily paths and the context-free `nb today` went in stage 3.)
 - **Startup**: `nb todo --help` ~340 ms, `nb --version` ~165 ms (stage 1: ~315 / ~150; within
   noise of each other on this machine).
 
@@ -371,6 +371,29 @@ Carried into later stages:
   converted documents are included. Over the ~100k-token budget, the longest notes are
   excerpted (beginning and end with an omission marker); the oldest are dropped only if even
   short excerpts don't fit. `--front-matter` now applies to single notes only.
+
+## Stage 3 notes (done 2026-11-21)
+
+- **Layout**: `<notebook>/daily/YYYY-MM-DD.md` for every notebook, in `nb/core/daily.py`. The
+  notebook named `daily` keeps its dailies at its root (`notes_root/daily/2026-11-21.md`) rather
+  than `daily/daily/`. The `date_based` setting is gone (ignored in old configs, dropped on the
+  next config save), along with weekly files, week/year folders, `nb notebooks create
+  --date-based/--weekly` and the week-folder date helpers.
+- **Which notebook**: `nb today`, `yesterday`, `week`, `log`, `open <date>` and `new` (with no
+  path) use the context: `-n`, else the working directory's notebook, else the default notebook.
+  Quick capture uses the default notebook, not its working directory. The MCP `remember` tool
+  writes to the memory notebook's daily.
+- **`nb today --all`** prints every notebook's daily for the day and creates nothing.
+  **`nb week [-1]`** prints the week's dailies (Monday to Sunday, per `week_start_day`), oldest
+  first; `--all` covers every notebook.
+- **Carry-over**: `nb today` lists open (`[ ]` and `[^]`) todos from that notebook's earlier
+  dailies this week, with their IDs, above the editor launch (or under the note with `-s`). It is
+  read-only and parses those files directly, so it is current without an index pass.
+- **Recordings and clips** in a formerly date-based notebook now land flat in the notebook root,
+  named by the recording ID or the title slug. Stage 6 routes them properly.
+- **Existing notes are not migrated.** Old nested dailies are still ordinary notes (searchable,
+  todos indexed), but `nb today`/`week` won't find them. The plan is to trial the new layout in a
+  blank notes root first and later move over only the notebooks worth keeping.
 
 ## Resolved
 

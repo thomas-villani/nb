@@ -1192,30 +1192,9 @@ def _transcript_title(recording_id: str, dictation: bool) -> str:
 
 
 def _resolve_note_path(notebook: str, recording_id: str, recorded_at: datetime) -> Path:
-    """Compute the markdown note path for a recording (no directories created).
-
-    For date-based notebooks the date is taken from the recording ID prefix,
-    falling back to ``recorded_at`` if the prefix isn't a parseable date.
-    """
-    from nb.core.notebooks import is_notebook_date_based
-
-    config = get_config()
-    nb_path = config.get_notebook_path(notebook) or (config.notes_root / notebook)
-
-    if is_notebook_date_based(notebook):
-        from nb.utils.dates import get_week_folder_name
-
-        date_str = recording_id.split("_", 1)[0]
-        try:
-            recording_date = datetime.strptime(date_str, "%Y-%m-%d").date()
-        except ValueError:
-            recording_date = recorded_at.date()
-        week_folder = (
-            nb_path / str(recording_date.year) / get_week_folder_name(recording_date)
-        )
-        return week_folder / f"{recording_id}.md"
-
-    return nb_path / f"{recording_id}.md"
+    """Markdown note path for a recording (no directories created): the notebook's
+    root, named by the recording ID, which starts with the date."""
+    return get_config().notebook_dir(notebook) / f"{recording_id}.md"
 
 
 def _write_transcript_note(

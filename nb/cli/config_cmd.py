@@ -64,7 +64,7 @@ def config_get(key: str) -> None:
 
     \b
     Notebook-specific keys (notebook.<name>.<setting>):
-      color, icon, date_based, todo_exclude
+      color, icon, todo_exclude
 
     \b
     Run 'nb config list' for the full set of configurable settings.
@@ -95,14 +95,13 @@ def config_set(key: str, value: str) -> None:
 
     \b
     Notebook-specific keys (notebook.<name>.<setting>):
-      color, icon, date_based, todo_exclude
+      color, icon, todo_exclude
 
     \b
     Examples:
       nb config set editor code
       nb config set notebook.work.color blue
       nb config set notebook.projects.icon wrench
-      nb config set notebook.daily.date_based weekly
 
     \b
     Run 'nb config list' for the full set of configurable settings.

@@ -25,8 +25,9 @@ uv sync --dev        # Include dev tools (pytest, ruff, black, mypy)
 
 > **In progress:** `nb` is being simplified (branch `simplify`); see `docs/simplification.md`
 > for the target design and the staged plan. Stages 1 (cuts, FTS-only search, lazy CLI
-> loading) and 2 (notebook model: `.nb.toml`, `nb init/add/remove`, context resolution)
-> are done; later stages change dailies, todos, `nb open`, recording and MCP.
+> loading), 2 (notebook model: `.nb.toml`, `nb init/add/remove`, context resolution) and
+> 3 (flat per-notebook dailies, `nb week`, carry-over) are done; later stages change todos,
+> `nb open`, recording and MCP.
 
 ## Architecture
 
@@ -55,15 +56,16 @@ freely, but never put non-derivable data in a cache table or drop a state table.
 - **Todo extraction**: Parses `- [ ]`, `- [^]`, `- [x]` checkboxes with metadata (`@due()`, `@priority()`, `#tags`)
 - **Change detection**: SHA256 hash per file for incremental indexing
 - **Todo IDs**: First 8 chars of SHA256(path:content) - stable but changes if content/path changes (displayed as 6 chars in CLI for brevity)
-- **Date-based notebooks**: Two modes:
-  - **Daily** (`date_based: true`): One file per day: `daily/2025/Nov25-Dec01/2025-11-27.md`
-  - **Weekly** (`date_based: "weekly"`): One file per week with daily sections: `journal/2025/Nov25-Dec01.md`
-  - The built-in `daily` notebook has its own entry points in `nb/core/notes.py`
-    (`get_daily_note_path` / `ensure_daily_note`), used by `nb today`, quick capture, the
-    todo inbox and the AI commands. They resolve the mode via `_resolve_daily_path` — keep
-    any new daily-note code going through them rather than rebuilding the path, or weekly
-    mode silently reverts to per-day files for that command. Appends must use
-    `append_to_daily_note`: a weekly file's last line is not necessarily today's section.
+- **Dailies** (`nb/core/daily.py`): every notebook has its own, flat:
+  `<notebook>/daily/YYYY-MM-DD.md`. The notebook named `daily` holds them at its root
+  (`notes_root/daily/2026-11-21.md`). There are no date modes (`date_based` in old configs is
+  ignored) and no week or year folders. `notebook=None` means the context notebook
+  (`resolve_context`), so CLI commands follow the working directory; the tray app passes the
+  default notebook explicitly, since its working directory means nothing. Go through
+  `daily_path` / `ensure_daily` / `append_daily` (or the `nb.core.notes` wrappers
+  `get_daily_note_path` / `ensure_daily_note` / `append_to_daily_note`); don't build the
+  path by hand. `carry_over_todos` is the read-time "open from earlier this week" view that
+  `nb today` prints. It parses the earlier dailies directly and copies nothing.
 - **Search**: lexical only. `notes_fts` is an external-content FTS5 table over
   `notes(title, content)` kept in sync by triggers (see `CACHE_SCHEMA`), so anything written to
   `notes` is searchable. BM25 ranking, title weighted 5x. The triggers rely on
@@ -258,6 +260,8 @@ nb add <path>... [-n nb/section] [-s section] [--copy] [--alias] [--no-recursive
 nb remove <name|path>              # drop a reference member (never deletes the file)
 nb notebooks                       # registry: path, member count, default, current (*)
 nb log --plain "text"              # append text without a timestamp (the old `nb add TEXT`)
+nb today [-n nb] [--all]           # the context notebook's daily (+ open todos from earlier this week)
+nb week [-1] [-n nb] [--all]       # this (or an earlier) week's dailies, oldest first
 ```
 
 `nb init` refuses inside an existing notebook (no nesting) and in `notes_root`; re-running it is

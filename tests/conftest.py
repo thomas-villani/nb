@@ -71,9 +71,9 @@ def temp_config(temp_notes_root: Path) -> Generator[Config]:
         notes_root=temp_notes_root,
         editor="nano",
         notebooks=[
-            NotebookConfig(name="daily", date_based=True),
-            NotebookConfig(name="projects", date_based=False),
-            NotebookConfig(name="work", date_based=False),
+            NotebookConfig(name="daily"),
+            NotebookConfig(name="projects"),
+            NotebookConfig(name="work"),
         ],
         date_format="%Y-%m-%d",
         time_format="%H:%M",
@@ -227,9 +227,9 @@ def cli_config(tmp_path: Path) -> Generator[Config]:
         notes_root=notes_root,
         editor="echo",  # No-op editor for testing
         notebooks=[
-            NotebookConfig(name="daily", date_based=True),
-            NotebookConfig(name="projects", date_based=False),
-            NotebookConfig(name="work", date_based=False),
+            NotebookConfig(name="daily"),
+            NotebookConfig(name="projects"),
+            NotebookConfig(name="work"),
         ],
         date_format="%Y-%m-%d",
         time_format="%H:%M",
