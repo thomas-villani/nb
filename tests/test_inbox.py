@@ -461,7 +461,8 @@ class TestGenerateContentTldr:
         # Check that the content passed to LLM was truncated
         call_args = mock_client.complete.call_args
         messages = call_args.kwargs["messages"]
-        assert "[... truncated ...]" in messages[0].content
+        assert "characters omitted" in messages[0].content
+        assert len(messages[0].content) < 16_000
 
 
 class TestInboxAutoSummarizeConfig:

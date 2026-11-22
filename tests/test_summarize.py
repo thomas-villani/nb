@@ -1,4 +1,4 @@
-"""Tests for nb summarize and tldr commands."""
+"""Tests for nb summarize."""
 
 from __future__ import annotations
 
@@ -244,40 +244,6 @@ class TestFrontmatterUpdate:
 
         assert post.metadata["summary"] == summary
 
-    def test_get_frontmatter_summary_returns_existing(self, mock_cli_config: Config):
-        """Should return existing summary from frontmatter."""
-        from nb.core.ai.summarize import _get_frontmatter_summary
-
-        note_content = """\
----
-summary: Existing summary text
-date: 2025-11-28
----
-
-# Note Content
-"""
-        note_path = mock_cli_config.notes_root / "work" / "has-summary.md"
-        note_path.parent.mkdir(parents=True, exist_ok=True)
-        note_path.write_text(note_content, encoding="utf-8")
-
-        result = _get_frontmatter_summary(Path("work/has-summary.md"))
-
-        assert result == "Existing summary text"
-
-    def test_get_frontmatter_summary_returns_none_if_missing(
-        self, mock_cli_config: Config, sample_note_with_frontmatter: str
-    ):
-        """Should return None if note has no summary in frontmatter."""
-        from nb.core.ai.summarize import _get_frontmatter_summary
-
-        note_path = mock_cli_config.notes_root / "work" / "no-summary.md"
-        note_path.parent.mkdir(parents=True, exist_ok=True)
-        note_path.write_text(sample_note_with_frontmatter, encoding="utf-8")
-
-        result = _get_frontmatter_summary(Path("work/no-summary.md"))
-
-        assert result is None
-
 
 # =============================================================================
 # CLI Command Tests
@@ -333,45 +299,6 @@ class TestSummarizeCommand:
         assert result.exit_code == 0
         assert "Summary:" in result.output
         mock_client.complete.assert_called_once()
-
-
-class TestTldrCommand:
-    """Tests for nb tldr CLI command."""
-
-    def test_tldr_help(self, cli_runner: CliRunner):
-        """Test tldr command shows help."""
-        result = cli_runner.invoke(cli, ["tldr", "--help"])
-
-        assert result.exit_code == 0
-        assert "Quick 1-2 sentence summary" in result.output
-
-    @patch("nb.core.ai.summarize.get_llm_client")
-    def test_tldr_single_note(
-        self,
-        mock_get_client,
-        cli_runner: CliRunner,
-        mock_cli_config: Config,
-        sample_note_with_frontmatter: str,
-    ):
-        """Test TLDR of a single note."""
-        # Create note
-        note_path = mock_cli_config.notes_root / "work" / "meeting.md"
-        note_path.parent.mkdir(parents=True, exist_ok=True)
-        note_path.write_text(sample_note_with_frontmatter, encoding="utf-8")
-
-        # Mock LLM response
-        mock_client = MagicMock()
-        mock_response = MagicMock()
-        mock_response.content = "Meeting about Q1 roadmap with action items."
-        mock_response.input_tokens = 100
-        mock_response.output_tokens = 20
-        mock_client.complete.return_value = mock_response
-        mock_get_client.return_value = mock_client
-
-        result = cli_runner.invoke(cli, ["tldr", "work/meeting", "--no-stream"])
-
-        assert result.exit_code == 0
-        assert "TLDR:" in result.output
 
 
 # =============================================================================
@@ -448,86 +375,143 @@ class TestAppendSummaryToNote:
 # =============================================================================
 
 
-class TestMapReduceSummarization:
-    """Tests for multi-note map-reduce summarization."""
+# =============================================================================
+# Fitting notes into one request
+# =============================================================================
 
-    @patch("nb.core.ai.summarize.get_llm_client")
-    def test_map_reduce_calls_llm_for_each_note(
-        self,
-        mock_get_client,
-        mock_cli_config: Config,
-        sample_simple_note: str,
-    ):
-        """Map phase should call LLM for each note."""
-        from nb.core.ai.summarize import resolve_target, summarize_notes_map_reduce
 
-        # Create notes
-        work_dir = mock_cli_config.notes_root / "work"
-        work_dir.mkdir(parents=True, exist_ok=True)
-        for i in range(3):
-            note_path = work_dir / f"note{i}.md"
-            note_path.write_text(sample_simple_note, encoding="utf-8")
+def _src(name: str, size: int, day: int | None = None):
+    from nb.core.ai.summarize import NoteSource
 
-        # Mock LLM
-        mock_client = MagicMock()
-        mock_response = MagicMock()
-        mock_response.content = "Individual summary."
-        mock_response.input_tokens = 50
-        mock_response.output_tokens = 25
-        mock_client.complete.return_value = mock_response
-        mock_get_client.return_value = mock_client
+    return NoteSource(
+        path=Path(f"work/{name}.md"),
+        title=name,
+        content="\n".join(["line " + "x" * 60] * (size // 66 + 1))[:size],
+        date=date(2026, 1, day) if day else None,
+        notebook="work",
+    )
 
-        target = resolve_target(target="work", notes_root=mock_cli_config.notes_root)
-        result = summarize_notes_map_reduce(target, mode="summarize")
 
-        # 3 notes + 1 reduce = 4 calls
-        assert mock_client.complete.call_count == 4
-        assert len(result.individual_summaries) == 3
+class TestFitNotes:
+    def test_excerpt_keeps_beginning_and_end(self):
+        from nb.core.ai.summarize import excerpt
 
-    @patch("nb.core.ai.summarize.get_llm_client")
-    def test_map_reduce_uses_cached_summaries(
-        self,
-        mock_get_client,
-        mock_cli_config: Config,
-    ):
-        """Should skip LLM call if note has summary in frontmatter."""
-        from nb.core.ai.summarize import resolve_target, summarize_notes_map_reduce
+        text = "START\n" + "middle line\n" * 2000 + "END\n"
+        out = excerpt(text, 1000)
+        assert out.startswith("START")
+        assert out.rstrip().endswith("END")
+        assert "characters omitted" in out
+        assert len(out) < 1100
 
-        # Create note with existing summary
-        note_with_summary = """\
----
-summary: Cached summary from frontmatter.
----
+    def test_excerpt_short_text_unchanged(self):
+        from nb.core.ai.summarize import excerpt
 
-# Note Content
-"""
-        note_without = """\
-# Another Note
+        assert excerpt("short", 100) == "short"
 
-Some content.
-"""
-        work_dir = mock_cli_config.notes_root / "work"
-        work_dir.mkdir(parents=True, exist_ok=True)
-        (work_dir / "cached.md").write_text(note_with_summary, encoding="utf-8")
-        (work_dir / "fresh.md").write_text(note_without, encoding="utf-8")
+    def test_everything_fits(self):
+        from nb.core.ai.summarize import fit_notes
 
-        # Mock LLM
-        mock_client = MagicMock()
-        mock_response = MagicMock()
-        mock_response.content = "Fresh summary."
-        mock_response.input_tokens = 50
-        mock_response.output_tokens = 25
-        mock_client.complete.return_value = mock_response
-        mock_get_client.return_value = mock_client
+        notes = [_src("a", 500), _src("b", 800)]
+        fitted, trimmed, dropped = fit_notes(notes, budget=10_000)
+        assert (trimmed, dropped) == (0, 0)
+        assert [n.content for n in fitted] == [n.content for n in notes]
 
-        target = resolve_target(target="work", notes_root=mock_cli_config.notes_root)
-        result = summarize_notes_map_reduce(target, mode="summarize")
+    def test_only_long_notes_trimmed(self):
+        from nb.core.ai.summarize import fit_notes
 
-        # Only 1 note summary + 1 reduce = 2 calls (cached note skipped)
-        assert mock_client.complete.call_count == 2
-        assert len(result.individual_summaries) == 2
-        # Verify cached summary was used
-        cached_summary = next(
-            s for s in result.individual_summaries if "cached" in str(s.path)
+        notes = [_src("short1", 2_000), _src("long", 50_000), _src("short2", 2_000)]
+        fitted, trimmed, dropped = fit_notes(
+            notes, budget=20_000, per_note_max=40_000, per_note_min=1_000
         )
-        assert cached_summary.summary == "Cached summary from frontmatter."
+        assert (trimmed, dropped) == (1, 0)
+        assert fitted[0].content == notes[0].content
+        assert fitted[2].content == notes[2].content
+        assert "characters omitted" in fitted[1].content
+        assert sum(len(n.content) for n in fitted) <= 20_000 + 200  # marker slack
+
+    def test_per_note_cap_applies_even_when_budget_allows(self):
+        from nb.core.ai.summarize import fit_notes
+
+        fitted, trimmed, _ = fit_notes(
+            [_src("huge", 100_000)], budget=1_000_000, per_note_max=10_000
+        )
+        assert trimmed == 1 and len(fitted[0].content) < 10_200
+
+    def test_drops_oldest_when_nothing_else_works(self):
+        from nb.core.ai.summarize import fit_notes
+
+        notes = [_src(f"n{i}", 5_000, day=i + 1) for i in range(10)]  # oldest first
+        fitted, _, dropped = fit_notes(notes, budget=5_000, per_note_min=1_000)
+        assert dropped == 5
+        assert [n.title for n in fitted] == [f"n{i}" for i in range(5, 10)]
+
+
+class TestNotebookSummary:
+    @patch("nb.core.ai.summarize.get_llm_client")
+    def test_one_request_with_all_notes_and_members(
+        self,
+        mock_get_client,
+        cli_runner: CliRunner,
+        mock_cli_config: Config,
+        tmp_path: Path,
+    ):
+        work = mock_cli_config.notes_root / "work"
+        (work / "alpha.md").write_text("# Alpha\n\nquokka plan\n", encoding="utf-8")
+        (work / "sub").mkdir()
+        (work / "sub" / "beta.md").write_text(
+            "# Beta\n\nwombat notes\n", encoding="utf-8"
+        )
+        member = tmp_path / "member.md"
+        member.write_text("# Member\n\nplatypus spec\n", encoding="utf-8")
+        assert cli_runner.invoke(cli, ["add", str(member), "-n", "work"]).exit_code == 0
+
+        mock_client = MagicMock()
+        mock_client.complete.return_value = MagicMock(
+            content="All three.", input_tokens=10, output_tokens=5
+        )
+        mock_get_client.return_value = mock_client
+
+        result = cli_runner.invoke(cli, ["summarize", "work", "--no-stream"])
+        assert result.exit_code == 0, result.output
+        assert "3 note(s)" in result.output
+        mock_client.complete.assert_called_once()
+        prompt = mock_client.complete.call_args.kwargs["messages"][0].content
+        for word in ("quokka", "wombat", "platypus"):
+            assert word in prompt
+
+    @patch("nb.core.ai.summarize.get_llm_client")
+    def test_streams_by_default(
+        self, mock_get_client, cli_runner: CliRunner, mock_cli_config: Config
+    ):
+        from nb.core.llm import StreamChunk
+
+        (mock_cli_config.notes_root / "work" / "a.md").write_text(
+            "# A\n", encoding="utf-8"
+        )
+        mock_client = MagicMock()
+        mock_client.complete_stream.return_value = iter(
+            [
+                StreamChunk(content="Streamed "),
+                StreamChunk(content="summary."),
+                StreamChunk(content="", is_final=True, input_tokens=7, output_tokens=3),
+            ]
+        )
+        mock_get_client.return_value = mock_client
+        result = cli_runner.invoke(cli, ["summarize", "work"])
+        assert result.exit_code == 0, result.output
+        assert "Streamed summary." in result.output
+        assert "Tokens: 7 in, 3 out" in result.output
+
+    def test_front_matter_needs_single_note(
+        self, cli_runner: CliRunner, mock_cli_config: Config
+    ):
+        work = mock_cli_config.notes_root / "work"
+        (work / "a.md").write_text("# A\n", encoding="utf-8")
+        (work / "b.md").write_text("# B\n", encoding="utf-8")
+        result = cli_runner.invoke(cli, ["summarize", "work", "--front-matter"])
+        assert result.exit_code == 1
+        assert "single note" in result.output
+
+    def test_tldr_is_gone(self, cli_runner: CliRunner, mock_cli_config: Config):
+        result = cli_runner.invoke(cli, ["tldr"])
+        assert result.exit_code != 0

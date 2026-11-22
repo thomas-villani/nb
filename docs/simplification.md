@@ -363,6 +363,15 @@ Carried into later stages:
 - **Startup**: `nb todo --help` ~340 ms, `nb --version` ~165 ms (stage 1: ~315 / ~150; within
   noise of each other on this machine).
 
+## After stage 2
+
+- `nb tldr` removed; `nb summarize` is the only summary command.
+- `nb summarize` sends all target notes in one request (was: one request per note, then a
+  merge request). Notebook and tag targets come from the index, so `nb add` members and
+  converted documents are included. Over the ~100k-token budget, the longest notes are
+  excerpted (beginning and end with an omission marker); the oldest are dropped only if even
+  short excerpts don't fit. `--front-matter` now applies to single notes only.
+
 ## Resolved
 
 - `nb todo add` inside a project goes to the project; the general list is for context-free adds

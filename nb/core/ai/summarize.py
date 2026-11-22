@@ -1,31 +1,33 @@
-"""Note summarization with AI.
+"""Note summarization with AI (`nb summarize`).
 
-Provides single-note and multi-note (map-reduce) summarization
-with support for frontmatter updates and output to notes.
+All the target notes go to the model in a single request: a notebook's own notes,
+its `nb add` members (converted documents included, from the index) and so on. When
+they don't fit the budget, the longest notes are trimmed to their beginning and end
+(see fit_notes) rather than dropped.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 import frontmatter
 
 from nb.config import get_config
 from nb.core.llm import Message, StreamChunk, get_llm_client
-from nb.core.notes import (
-    ensure_daily_note,
-    get_daily_note_path,
-    list_notebook_notes_by_date,
-    list_notes,
-)
+from nb.core.notes import ensure_daily_note, get_daily_note_path
 from nb.utils.dates import parse_fuzzy_date
 
-if TYPE_CHECKING:
-    pass
+# Input budget in characters (~4 per token): ~100k tokens, well inside current
+# models' context windows while leaving room for the response.
+CHAR_BUDGET = 400_000
+# A note longer than this is excerpted even when everything else fits.
+PER_NOTE_MAX = 40_000
+# Never trim a note below this; drop the oldest notes instead.
+PER_NOTE_MIN = 1_500
 
 
 # ============================================================================
@@ -46,22 +48,11 @@ class NoteSource:
 
 
 @dataclass
-class NoteSummary:
-    """Summary of a single note."""
-
-    path: Path
-    title: str | None
-    summary: str
-    notebook: str | None = None
-
-
-@dataclass
 class SummarizeResult:
     """Result from summarization."""
 
     summary: str
     sources: list[NoteSource] = field(default_factory=list)
-    individual_summaries: list[NoteSummary] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
 
@@ -91,45 +82,16 @@ Guidelines:
 - If the note contains todos, highlight incomplete ones
 """
 
-TLDR_SYSTEM_PROMPT = """\
-You are a helpful assistant providing ultra-brief note summaries.
-
-Guidelines:
-- Provide 1-2 sentences maximum
-- Focus on the single most important point or theme
-- Skip all formatting and lists
-- Be direct and concise
+PROMPT_TEMPLATE = """\
+Summarize {target_description}: {note_count} note(s){date_range}.
+{trim_note}
+{notes}
 """
 
-MAP_PROMPT_TEMPLATE = """\
-Summarize this note concisely:
-
----
-Title: {title}
-Date: {date}
-Notebook: {notebook}
----
-
+NOTE_TEMPLATE = """\
+<note title="{title}" path="{path}" date="{date}" notebook="{notebook}">
 {content}
-"""
-
-REDUCE_PROMPT_TEMPLATE = """\
-Synthesize these summaries from {note_count} notes into a single cohesive summary.
-
-Target: {target_description}
-Date range: {date_range}
-
-Individual summaries:
-
-{summaries}
-
-Provide a unified summary that captures the main themes, key decisions, and important items across all notes.
-"""
-
-TLDR_REDUCE_PROMPT_TEMPLATE = """\
-These are summaries from {note_count} notes. Provide a 1-2 sentence overview capturing the key theme.
-
-{summaries}
+</note>
 """
 
 
@@ -289,22 +251,71 @@ def _load_note_source(path: Path, notes_root: Path) -> NoteSource:
     )
 
 
+def _rows_to_sources(rows, notes_root: Path) -> list[NoteSource]:
+    from nb.index.db import get_db
+
+    db = get_db()
+    paths = [r["path"] for r in rows]
+    tags: dict[str, list[str]] = {}
+    if paths:
+        marks = ",".join("?" * len(paths))
+        for t in db.fetchall(
+            f"SELECT note_path, tag FROM note_tags WHERE note_path IN ({marks})",
+            tuple(paths),
+        ):
+            tags.setdefault(t["note_path"], []).append(t["tag"])
+    sources = []
+    for r in rows:
+        sources.append(
+            NoteSource(
+                path=Path(r["path"]),
+                title=r["title"],
+                content=r["content"] or "",
+                date=date.fromisoformat(r["date"]) if r["date"] else None,
+                notebook=r["notebook"] or None,
+                tags=tags.get(r["path"], []),
+            )
+        )
+    return sources
+
+
+def _query_notes(
+    where: str,
+    params: list,
+    start_date: date | None,
+    end_date: date | None,
+    join: str = "",
+) -> list:
+    from nb.index.db import get_db
+
+    query = f"SELECT DISTINCT n.path, n.title, n.date, n.notebook, n.content FROM notes n {join} WHERE {where}"
+    if start_date:
+        query += " AND n.date >= ?"
+        params.append(start_date.isoformat())
+    if end_date:
+        query += " AND n.date <= ?"
+        params.append(end_date.isoformat())
+    # Oldest first, so the model reads the notebook in order
+    query += " ORDER BY n.date IS NULL, n.date, n.path"
+    return get_db().fetchall(query, tuple(params))
+
+
 def _get_notebook_notes(
     notebook: str,
     start_date: date | None,
     end_date: date | None,
     notes_root: Path,
 ) -> list[NoteSource]:
-    """Get all notes from a notebook within optional date range."""
-    if start_date or end_date:
-        paths = list_notebook_notes_by_date(notebook, start_date, end_date, notes_root)
-    else:
-        paths = [notes_root / p for p in list_notes(notebook, notes_root)]
+    """Every indexed note of a notebook: its own files and its `nb add` members
+    (non-markdown members as their converted text). The notebook is reindexed
+    incrementally first so the content is current."""
+    from nb.index.scanner import index_all_notes
 
-    if not paths:
+    index_all_notes(notebook=notebook)
+    rows = _query_notes("n.notebook = ?", [notebook], start_date, end_date)
+    if not rows:
         raise ValueError(f"No notes found in notebook '{notebook}'")
-
-    return [_load_note_source(p, notes_root) for p in paths]
+    return _rows_to_sources(rows, notes_root)
 
 
 def _get_notes_by_tag(
@@ -314,292 +325,180 @@ def _get_notes_by_tag(
     end_date: date | None,
     notes_root: Path,
 ) -> list[NoteSource]:
-    """Get notes with a specific tag."""
-    from nb.index.db import get_db
+    """Indexed notes with a tag, optionally within one notebook."""
+    from nb.index.scanner import index_all_notes
 
-    db = get_db()
-
-    # Build query
-    query = """
-        SELECT DISTINCT n.path FROM notes n
-        JOIN note_tags nt ON n.path = nt.note_path
-        WHERE nt.tag = ?
-    """
-    params: list = [tag]
-
+    index_all_notes(notebook=notebook)
+    where, params = "nt.tag = ?", [tag]
     if notebook:
-        query += " AND n.notebook = ?"
+        where += " AND n.notebook = ?"
         params.append(notebook)
-
-    if start_date:
-        query += " AND n.date >= ?"
-        params.append(start_date.isoformat())
-
-    if end_date:
-        query += " AND n.date <= ?"
-        params.append(end_date.isoformat())
-
-    query += " ORDER BY n.date DESC"
-
-    rows = db.fetchall(query, tuple(params))
-
+    rows = _query_notes(
+        where,
+        params,
+        start_date,
+        end_date,
+        join="JOIN note_tags nt ON n.path = nt.note_path",
+    )
     if not rows:
         raise ValueError(f"No notes found with tag '{tag}'")
-
-    return [_load_note_source(notes_root / row["path"], notes_root) for row in rows]
+    return _rows_to_sources(rows, notes_root)
 
 
 # ============================================================================
-# Single Note Summarization
+# Fitting notes into the budget
 # ============================================================================
 
 
-def summarize_note(
-    note: NoteSource,
-    mode: Literal["summarize", "tldr"] = "summarize",
-    custom_prompt: str | None = None,
-    use_smart_model: bool = True,
-) -> NoteSummary:
-    """Summarize a single note (non-streaming).
+def excerpt(text: str, limit: int) -> str:
+    """TEXT cut to about LIMIT characters: the beginning and the end, with a marker
+    saying how much was left out. Cuts land on line breaks where possible."""
+    if len(text) <= limit:
+        return text
+    head_len = limit * 2 // 3
+    tail_len = limit - head_len
+    head = text[:head_len]
+    nl = head.rfind("\n")
+    if nl > head_len // 2:
+        head = head[:nl]
+    tail = text[-tail_len:]
+    nl = tail.find("\n")
+    if 0 <= nl < tail_len // 2:
+        tail = tail[nl + 1 :]
+    omitted = len(text) - len(head) - len(tail)
+    return f"{head}\n\n[... {omitted:,} characters omitted ...]\n\n{tail}"
 
-    Args:
-        note: The note to summarize
-        mode: "summarize" for full summary, "tldr" for 1-2 sentences
-        custom_prompt: Optional custom instructions
-        use_smart_model: Use smart (better) or fast (cheaper) model
 
-    Returns:
-        NoteSummary with the generated summary
+def fit_notes(
+    notes: list[NoteSource],
+    budget: int = CHAR_BUDGET,
+    per_note_max: int = PER_NOTE_MAX,
+    per_note_min: int = PER_NOTE_MIN,
+) -> tuple[list[NoteSource], int, int]:
+    """Fit NOTES into BUDGET characters.
+
+    Finds the largest per-note cap (at most PER_NOTE_MAX) such that the capped notes
+    fit, so short notes stay whole and only the longest get excerpted. If even
+    PER_NOTE_MIN per note doesn't fit, the oldest notes are left out.
+
+    Returns (fitted notes, number trimmed, number left out).
     """
-    system = TLDR_SYSTEM_PROMPT if mode == "tldr" else SUMMARIZE_SYSTEM_PROMPT
-    prompt = _build_single_note_prompt(note, custom_prompt)
+    kept = list(notes)
+    dropped = 0
+    while kept and sum(min(len(n.content), per_note_min) for n in kept) > budget:
+        kept.pop(0)  # notes are oldest first
+        dropped += 1
 
-    client = get_llm_client()
-    response = client.complete(
-        messages=[Message(role="user", content=prompt)],
-        system=system,
-        use_smart_model=use_smart_model,
+    def total(cap: int) -> int:
+        return sum(min(len(n.content), cap) for n in kept)
+
+    lo, hi = per_note_min, per_note_max
+    if total(hi) <= budget:
+        cap = hi
+    else:
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if total(mid) <= budget:
+                lo = mid
+            else:
+                hi = mid - 1
+        cap = lo
+
+    fitted, trimmed = [], 0
+    for n in kept:
+        if len(n.content) > cap:
+            fitted.append(replace(n, content=excerpt(n.content, cap)))
+            trimmed += 1
+        else:
+            fitted.append(n)
+    return fitted, trimmed, dropped
+
+
+def build_prompt(target: SummarizeTarget, custom_prompt: str | None = None) -> str:
+    """The single user message for summarizing TARGET."""
+    notes, trimmed, dropped = fit_notes(target.notes)
+    dates = [n.date for n in notes if n.date]
+    if len(dates) > 1 and min(dates) != max(dates):
+        date_range = f", {min(dates).isoformat()} to {max(dates).isoformat()}"
+    elif dates:
+        date_range = f", {dates[0].isoformat()}"
+    else:
+        date_range = ""
+
+    trim_parts = []
+    if trimmed:
+        trim_parts.append(
+            f"{trimmed} long note(s) are excerpted (beginning and end; the marker "
+            "shows what was omitted)"
+        )
+    if dropped:
+        trim_parts.append(f"the {dropped} oldest note(s) were left out to fit")
+    trim_note = f"Note: {'; '.join(trim_parts)}.\n" if trim_parts else ""
+
+    body = "\n".join(
+        NOTE_TEMPLATE.format(
+            title=n.title or n.path.stem,
+            path=n.path.as_posix(),
+            date=n.date.isoformat() if n.date else "unknown",
+            notebook=n.notebook or "",
+            content=n.content.strip(),
+        )
+        for n in notes
     )
-
-    return NoteSummary(
-        path=note.path,
-        title=note.title,
-        summary=response.content,
-        notebook=note.notebook,
+    prompt = PROMPT_TEMPLATE.format(
+        target_description=target.description,
+        note_count=len(notes),
+        date_range=date_range,
+        trim_note=trim_note,
+        notes=body,
     )
-
-
-def summarize_note_stream(
-    note: NoteSource,
-    mode: Literal["summarize", "tldr"] = "summarize",
-    custom_prompt: str | None = None,
-    use_smart_model: bool = True,
-) -> Iterator[StreamChunk]:
-    """Stream summarization of a single note.
-
-    Args:
-        note: The note to summarize
-        mode: "summarize" for full summary, "tldr" for 1-2 sentences
-        custom_prompt: Optional custom instructions
-        use_smart_model: Use smart (better) or fast (cheaper) model
-
-    Yields:
-        StreamChunk objects with content and token info
-    """
-    system = TLDR_SYSTEM_PROMPT if mode == "tldr" else SUMMARIZE_SYSTEM_PROMPT
-    prompt = _build_single_note_prompt(note, custom_prompt)
-
-    client = get_llm_client()
-    yield from client.complete_stream(
-        messages=[Message(role="user", content=prompt)],
-        system=system,
-        use_smart_model=use_smart_model,
-    )
-
-
-def _build_single_note_prompt(
-    note: NoteSource, custom_prompt: str | None = None
-) -> str:
-    """Build prompt for single note summarization."""
-    prompt = MAP_PROMPT_TEMPLATE.format(
-        title=note.title or note.path.stem,
-        date=note.date.isoformat() if note.date else "unknown",
-        notebook=note.notebook or "unknown",
-        content=note.content,
-    )
-
+    if len(target.notes) > 1:
+        prompt += (
+            "\nSynthesize across the notes: main themes, decisions, open items, "
+            "and how things changed over time. Cite note titles where useful.\n"
+        )
     if custom_prompt:
-        prompt += f"\n\nAdditional instructions: {custom_prompt}"
-
+        prompt += f"\nAdditional instructions: {custom_prompt}\n"
     return prompt
 
 
 # ============================================================================
-# Multi-Note Map-Reduce Summarization
+# Summarization
 # ============================================================================
 
 
-def summarize_notes_map_reduce(
+def summarize_stream(
     target: SummarizeTarget,
-    mode: Literal["summarize", "tldr"] = "summarize",
     custom_prompt: str | None = None,
     use_smart_model: bool = True,
-    progress_callback: Callable[[int, int, str], None] | None = None,
-) -> SummarizeResult:
-    """Summarize multiple notes using map-reduce approach.
-
-    Map phase: Summarize each note individually
-    Reduce phase: Synthesize all summaries into a final summary
-
-    Args:
-        target: Resolved target with notes to summarize
-        mode: "summarize" or "tldr"
-        custom_prompt: Optional custom instructions
-        use_smart_model: Model selection
-        progress_callback: Optional callback(current, total, note_title) for progress
-
-    Returns:
-        SummarizeResult with final summary and individual summaries
-    """
-    individual_summaries: list[NoteSummary] = []
-    total_input_tokens = 0
-    total_output_tokens = 0
-
-    # MAP PHASE: Summarize each note
-    for i, note in enumerate(target.notes):
-        if progress_callback:
-            progress_callback(i + 1, len(target.notes), note.title or str(note.path))
-
-        # Check if note already has summary in frontmatter (cache)
-        existing_summary = _get_frontmatter_summary(note.path)
-        if existing_summary and not custom_prompt:
-            individual_summaries.append(
-                NoteSummary(
-                    path=note.path,
-                    title=note.title,
-                    summary=existing_summary,
-                    notebook=note.notebook,
-                )
-            )
-            continue
-
-        # Generate new summary
-        system = TLDR_SYSTEM_PROMPT if mode == "tldr" else SUMMARIZE_SYSTEM_PROMPT
-        prompt = _build_single_note_prompt(note, custom_prompt)
-
-        client = get_llm_client()
-        response = client.complete(
-            messages=[Message(role="user", content=prompt)],
-            system=system,
-            use_smart_model=use_smart_model,
-        )
-
-        total_input_tokens += response.input_tokens
-        total_output_tokens += response.output_tokens
-
-        individual_summaries.append(
-            NoteSummary(
-                path=note.path,
-                title=note.title,
-                summary=response.content,
-                notebook=note.notebook,
-            )
-        )
-
-    # REDUCE PHASE: Synthesize all summaries
-    final_summary, reduce_input, reduce_output = _reduce_summaries(
-        individual_summaries,
-        target.description,
-        target.notes,
-        mode=mode,
-        custom_prompt=custom_prompt,
+) -> Iterator[StreamChunk]:
+    """Stream a summary of all of TARGET's notes (one request)."""
+    client = get_llm_client()
+    yield from client.complete_stream(
+        messages=[Message(role="user", content=build_prompt(target, custom_prompt))],
+        system=SUMMARIZE_SYSTEM_PROMPT,
         use_smart_model=use_smart_model,
     )
 
-    total_input_tokens += reduce_input
-    total_output_tokens += reduce_output
 
-    return SummarizeResult(
-        summary=final_summary,
-        sources=target.notes,
-        individual_summaries=individual_summaries,
-        input_tokens=total_input_tokens,
-        output_tokens=total_output_tokens,
-    )
-
-
-def _reduce_summaries(
-    summaries: list[NoteSummary],
-    target_description: str,
-    notes: list[NoteSource],
-    mode: Literal["summarize", "tldr"],
-    custom_prompt: str | None,
-    use_smart_model: bool,
-) -> tuple[str, int, int]:
-    """Synthesize individual summaries into final summary.
-
-    Returns:
-        Tuple of (summary_text, input_tokens, output_tokens)
-    """
-    # Format individual summaries
-    formatted_summaries = []
-    for i, s in enumerate(summaries, 1):
-        formatted_summaries.append(f"[{i}] {s.title or s.path}\n{s.summary}")
-
-    summaries_text = "\n\n---\n\n".join(formatted_summaries)
-
-    # Calculate date range
-    dates = [n.date for n in notes if n.date]
-    if dates:
-        date_range = f"{min(dates).isoformat()} to {max(dates).isoformat()}"
-    else:
-        date_range = "unknown"
-
-    # Build reduce prompt
-    if mode == "tldr":
-        prompt = TLDR_REDUCE_PROMPT_TEMPLATE.format(
-            note_count=len(summaries),
-            summaries=summaries_text,
-        )
-    else:
-        prompt = REDUCE_PROMPT_TEMPLATE.format(
-            note_count=len(summaries),
-            target_description=target_description,
-            date_range=date_range,
-            summaries=summaries_text,
-        )
-
-    if custom_prompt:
-        prompt += f"\n\nAdditional instructions: {custom_prompt}"
-
-    system = TLDR_SYSTEM_PROMPT if mode == "tldr" else SUMMARIZE_SYSTEM_PROMPT
-
+def summarize(
+    target: SummarizeTarget,
+    custom_prompt: str | None = None,
+    use_smart_model: bool = True,
+) -> SummarizeResult:
+    """Summary of all of TARGET's notes (one request, non-streaming)."""
     client = get_llm_client()
     response = client.complete(
-        messages=[Message(role="user", content=prompt)],
-        system=system,
+        messages=[Message(role="user", content=build_prompt(target, custom_prompt))],
+        system=SUMMARIZE_SYSTEM_PROMPT,
         use_smart_model=use_smart_model,
     )
-
-    return response.content, response.input_tokens, response.output_tokens
-
-
-def _get_frontmatter_summary(note_path: Path) -> str | None:
-    """Get existing summary from note frontmatter if present."""
-    config = get_config()
-
-    if not note_path.is_absolute():
-        note_path = config.notes_root / note_path
-
-    if not note_path.exists():
-        return None
-
-    try:
-        with note_path.open(encoding="utf-8") as f:
-            post = frontmatter.load(f)
-        return post.metadata.get("summary")
-    except Exception:
-        return None
+    return SummarizeResult(
+        summary=response.content,
+        sources=target.notes,
+        input_tokens=response.input_tokens,
+        output_tokens=response.output_tokens,
+    )
 
 
 # ============================================================================
@@ -679,10 +578,8 @@ def generate_content_tldr(
     """
     from nb.core.llm import LLMConfigError, LLMError, Message, get_llm_client
 
-    # Truncate very long content to avoid token limits
-    max_content_length = 15000
-    if len(content) > max_content_length:
-        content = content[:max_content_length] + "\n\n[... truncated ...]"
+    # Keep the request small: the beginning and end of long articles
+    content = excerpt(content, 15000)
 
     prompt = "Summarize this article in 1-2 sentences:\n\n"
     if title:

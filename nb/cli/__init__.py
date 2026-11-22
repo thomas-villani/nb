@@ -41,7 +41,7 @@ LAZY_COMMANDS: dict[str, tuple[str, str]] = {
         ("grep", "index", "search", "stream"),
         ("nb.cli.search", "register_search_commands"),
     ),
-    **dict.fromkeys(("summarize", "tldr"), ("nb.cli.ai", "register_ai_commands")),
+    "summarize": ("nb.cli.ai", "register_ai_commands"),
     **dict.fromkeys(("mcp", "serve"), ("nb.cli.mcp", "register_mcp_commands")),
     **dict.fromkeys(
         ("backlinks", "links"), ("nb.cli.note_links", "register_note_link_commands")

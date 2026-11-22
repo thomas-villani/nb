@@ -74,6 +74,11 @@ freely, but never put non-derivable data in a cache table or drop a state table.
   command, add it to the table; `tests/test_cli_lazy.py` fails otherwise, and also fails
   if heavy modules (httpx, all2md, rich.markdown, recorder, AI) load at startup.
 - **Notebooks, members and context**: see "Notebooks" below.
+- **Summaries** (`nb/core/ai/summarize.py`): one request per `nb summarize`, not per note.
+  Notebook/tag targets read note content from the index (so members and converted documents
+  are included, after an incremental reindex); `fit_notes` keeps short notes whole and trims
+  only the longest to beginning + end (`excerpt`) to fit `CHAR_BUDGET`, dropping the oldest
+  notes only as a last resort.
 
 ## API Key Configuration
 
@@ -87,7 +92,7 @@ API keys are **never stored in config.yaml** (which may be committed to VCS). Th
 **Supported API keys**:
 | Environment Variable | Service | Used By |
 |---------------------|---------|---------|
-| `ANTHROPIC_API_KEY` | LLM (Claude, the only provider) | `nb summarize` / `nb tldr`, meeting notes after `nb record`, inbox summaries |
+| `ANTHROPIC_API_KEY` | LLM (Claude, the only provider) | `nb summarize`, meeting notes after `nb record`, inbox summaries |
 | `DEEPGRAM_API_KEY` | Transcription | `nb transcribe` command |
 | `RAINDROP_API_KEY` | Inbox | `nb inbox` command |
 
