@@ -1,12 +1,15 @@
 """LLM client abstraction for AI features.
 
-Uses httpx for direct calls to the Anthropic Messages API (not the SDK) to keep CLI
-load time down. Anthropic Claude is the only provider.
+Uses httpx for direct calls to the Anthropic Messages API rather than the official SDK:
+the SDK takes ~2.5 s to import (its pydantic type tree) against ~0.27 s for httpx.
+Anthropic Claude is the only provider. Current models reject a custom temperature, so it
+is only sent when configured, and thinking output counts toward max_tokens.
 """
 
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -26,6 +29,20 @@ ANTHROPIC_VERSION = "2023-06-01"
 
 # Default timeout for API calls (seconds)
 DEFAULT_TIMEOUT = 120.0
+
+# Retry transient failures (rate limit, overloaded, server errors) like the SDK does
+MAX_RETRIES = 2
+RETRY_STATUSES = frozenset({408, 409, 429, 500, 502, 503, 504, 529})
+
+
+def _retry_delay(response: httpx.Response | None, attempt: int) -> float:
+    """Seconds to wait before retry ATTEMPT (0-based), honoring retry-after."""
+    if response is not None:
+        try:
+            return min(float(response.headers.get("retry-after", "")), 30.0)
+        except ValueError:
+            pass
+    return 0.5 * 2**attempt
 
 
 class LLMError(Exception):
@@ -316,7 +333,17 @@ class LLMClient:
         )
 
         with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
-            response = client.post(url, headers=headers, json=body)
+            for attempt in range(MAX_RETRIES + 1):
+                try:
+                    response = client.post(url, headers=headers, json=body)
+                except httpx.TransportError as e:
+                    if attempt == MAX_RETRIES:
+                        raise LLMAPIError(f"Connection error: {e}") from e
+                    time.sleep(_retry_delay(None, attempt))
+                    continue
+                if response.status_code not in RETRY_STATUSES or attempt == MAX_RETRIES:
+                    break
+                time.sleep(_retry_delay(response, attempt))
 
         if response.status_code != 200:
             self._handle_error_response(response)
@@ -360,13 +387,28 @@ class LLMClient:
         )
 
         with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
-            with client.stream("POST", url, headers=headers, json=body) as response:
-                if response.status_code != 200:
-                    # Read the full response for error handling
-                    response.read()
-                    self._handle_error_response(response)
+            for attempt in range(MAX_RETRIES + 1):
+                # Retries only happen before any chunk is yielded, so output never repeats
+                try:
+                    with client.stream(
+                        "POST", url, headers=headers, json=body
+                    ) as response:
+                        if response.status_code != 200:
+                            response.read()
+                            if (
+                                response.status_code in RETRY_STATUSES
+                                and attempt < MAX_RETRIES
+                            ):
+                                time.sleep(_retry_delay(response, attempt))
+                                continue
+                            self._handle_error_response(response)
 
-                yield from self._parse_anthropic_stream(response)
+                        yield from self._parse_anthropic_stream(response)
+                        return
+                except httpx.ConnectError as e:
+                    if attempt == MAX_RETRIES:
+                        raise LLMAPIError(f"Connection error: {e}") from e
+                    time.sleep(_retry_delay(None, attempt))
 
     def _parse_anthropic_stream(
         self, response: httpx.Response

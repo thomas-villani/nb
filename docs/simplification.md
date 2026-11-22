@@ -321,10 +321,12 @@ Carried into later stages:
   the `todos.owner` column remain until the todo rewrite (stage 4) and the schema reset.
 - **`Attachment` model** fields remain on `Note`/`Todo` (always empty); remove with the
   stage 2 model changes.
-- **LLM client**: still raw httpx against the Messages API. Moving it to the official
-  `anthropic` SDK (imported lazily) is a follow-up; the default models are still
-  `claude-sonnet-4-5` / `claude-haiku-4-5`. `temperature` is no longer sent by default,
-  because current models reject custom sampling, and `max_tokens` defaults to 16000.
+- **LLM client**: stays on raw httpx. The official `anthropic` SDK (2.12) measured ~2.5 s
+  to import versus ~0.27 s for httpx, mostly its pydantic type tree, which is too slow
+  for a CLI even when imported lazily. Default models are `claude-sonnet-5-5` (smart) and
+  `claude-haiku-5-5` (fast). `temperature` is no longer sent by default, because current
+  models reject custom sampling, and `max_tokens` defaults to 16000 (thinking counts
+  toward it).
 - **Sphinx docs** (`docs/source`) still describe removed commands; rewrite once the
   command set settles.
 - An existing `.nb/vectors/` directory is no longer used and can be deleted by hand.

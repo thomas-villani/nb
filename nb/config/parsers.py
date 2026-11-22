@@ -281,8 +281,8 @@ def _parse_llm_models_config(data: dict[str, Any] | None) -> LLMModelConfig:
     if data is None:
         return LLMModelConfig()
     return LLMModelConfig(
-        smart=data.get("smart", "claude-sonnet-4-5"),
-        fast=data.get("fast", "claude-haiku-4-5"),
+        smart=data.get("smart", "claude-sonnet-5-5"),
+        fast=data.get("fast", "claude-haiku-5-5"),
     )
 
 

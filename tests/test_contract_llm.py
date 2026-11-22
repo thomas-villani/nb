@@ -7,13 +7,12 @@ Run with: pytest -m contract tests/test_contract_llm.py
 
 ## Handling Non-Determinacy
 
-AI responses can vary even with temperature=0.0. These tests are designed to be
-resilient by:
-1. Using temperature=0.0 for maximum determinism
-2. Using simple, unambiguous prompts that constrain possible responses
-3. Asserting on response STRUCTURE (has content, has tokens) not exact content
-4. When checking content, using flexible assertions (contains, not equals)
-5. Allowing alternative valid responses (e.g., tool call OR text response)
+AI responses vary between runs (current models don't accept a custom temperature).
+These tests are designed to be resilient by:
+1. Using simple, unambiguous prompts that constrain possible responses
+2. Asserting on response STRUCTURE (has content, has tokens) not exact content
+3. When checking content, using flexible assertions (contains, not equals)
+4. Allowing alternative valid responses (e.g., tool call OR text response)
 
 If a test fails intermittently, the assertion should be made more flexible,
 NOT the test removed.
@@ -21,7 +20,6 @@ NOT the test removed.
 
 from __future__ import annotations
 
-# Import skip conditions from conftest (pytest makes conftest available without prefix)
 import os
 
 import pytest
@@ -42,14 +40,12 @@ class TestAnthropicContract:
 
     @pytest.fixture
     def client(self):
+        # Current models reject custom temperature, and thinking counts toward
+        # max_tokens, so leave room for it.
         config = LLMConfig(
-            api_key=None,  # Will be loaded from environment
-            max_tokens=100,
-            temperature=0.0,  # Deterministic for testing
-            models=LLMModelConfig(
-                smart="claude-sonnet-4-20250514",
-                fast="claude-haiku-3-5-20241022",
-            ),
+            api_key=os.environ["ANTHROPIC_API_KEY"],
+            max_tokens=4000,
+            models=LLMModelConfig(),
         )
         return LLMClient(config)
 

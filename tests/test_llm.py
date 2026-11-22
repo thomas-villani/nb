@@ -236,6 +236,53 @@ class TestLLMClientErrorHandling:
         assert exc_info.value.status_code == 400
         assert "Invalid request" in str(exc_info.value)
 
+    @staticmethod
+    def _response(status: int, retry_after: str | None = None) -> MagicMock:
+        r = MagicMock()
+        r.status_code = status
+        r.headers = {"retry-after": retry_after} if retry_after else {}
+        r.json.return_value = {
+            "content": [{"type": "text", "text": "ok"}],
+            "model": "m",
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+            "error": {"message": "Overloaded"},
+        }
+        return r
+
+    def test_retries_overloaded_then_succeeds(self, client):
+        responses = [self._response(529), self._response(429, "0"), self._response(200)]
+        with (
+            patch("httpx.Client") as mock_client,
+            patch("nb.core.llm.time.sleep") as sleep,
+        ):
+            post = mock_client.return_value.__enter__.return_value.post
+            post.side_effect = responses
+            result = client.complete(messages=[Message(role="user", content="Hi")])
+        assert result.content == "ok"
+        assert post.call_count == 3
+        assert [c.args[0] for c in sleep.call_args_list] == [0.5, 0.0]
+
+    def test_gives_up_after_max_retries(self, client):
+        with patch("httpx.Client") as mock_client, patch("nb.core.llm.time.sleep"):
+            post = mock_client.return_value.__enter__.return_value.post
+            post.side_effect = [self._response(529) for _ in range(5)]
+            with pytest.raises(LLMAPIError) as exc_info:
+                client.complete(messages=[Message(role="user", content="Hi")])
+        assert exc_info.value.status_code == 529
+        assert post.call_count == 3
+
+    def test_does_not_retry_client_errors(self, client):
+        with (
+            patch("httpx.Client") as mock_client,
+            patch("nb.core.llm.time.sleep") as sleep,
+        ):
+            post = mock_client.return_value.__enter__.return_value.post
+            post.return_value = self._response(400)
+            with pytest.raises(LLMAPIError):
+                client.complete(messages=[Message(role="user", content="Hi")])
+        assert post.call_count == 1
+        sleep.assert_not_called()
+
 
 class TestLLMClientBaseURL:
     """Tests for custom base URL handling."""
