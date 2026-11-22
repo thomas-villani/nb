@@ -852,33 +852,25 @@ def list_notes(
         notes_root: Override notes root directory
 
     Returns:
-        List of relative paths to notes.
+        Paths relative to notes_root (absolute for notebooks outside it), sorted.
 
     """
     if notes_root is None:
         notes_root = get_config().notes_root
 
     if notebook:
-        search_path = notes_root / notebook
-    else:
-        search_path = notes_root
+        from nb.core.notebooks import get_notebook_notes
 
-    if not search_path.exists():
+        return sorted(get_notebook_notes(notebook, notes_root))
+
+    from nb.core.walk import ignore_spec_for, walk_markdown
+
+    if not notes_root.exists():
         return []
-
-    # Find all markdown files
-    notes = []
-    for md_file in search_path.rglob("*.md"):
-        # Skip hidden directories and .nb
-        if any(part.startswith(".") for part in md_file.parts):
-            continue
-        try:
-            relative = md_file.relative_to(notes_root)
-            notes.append(relative)
-        except ValueError:
-            pass
-
-    return sorted(notes)
+    return sorted(
+        f.relative_to(notes_root)
+        for f in walk_markdown(notes_root, ignore_spec_for(notes_root))
+    )
 
 
 def list_daily_notes(

@@ -271,13 +271,13 @@ def _load_note_source(path: Path, notes_root: Path) -> NoteSource:
     content = path.read_text(encoding="utf-8")
     meta, body = parse_note_file(path)
 
-    # Determine relative path and notebook
+    from nb.core.note_parser import get_notebook_for_path
+
     try:
         rel_path = path.relative_to(notes_root)
-        notebook = rel_path.parts[0] if len(rel_path.parts) > 1 else None
     except ValueError:
-        rel_path = path
-        notebook = None
+        rel_path = path  # notebook outside notes_root
+    notebook = get_notebook_for_path(path) or None
 
     return NoteSource(
         path=rel_path,

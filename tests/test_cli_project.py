@@ -377,3 +377,19 @@ class TestSearchScope:
 
         result = cli_runner.invoke(cli, ["grep", "quokka", "-l", "-n", "projects"])
         assert "b.md" in result.output and "a.md" not in result.output
+
+
+def test_list_notes_for_notebook_outside_notes_root(
+    cli_runner: CliRunner, mock_cli_config: Config, repo: Path
+):
+    """Summaries gather notes via list_notes; it must follow the notebook's real path."""
+    from nb.core.ai.summarize import _get_notebook_notes
+    from nb.core.notes import list_notes
+
+    cli_runner.invoke(cli, ["init", "viz"])
+    found = list_notes("viz")
+    assert repo.resolve() / "README.md" in [p.resolve() for p in found]
+    assert not any("node_modules" in str(p) or "generated" in str(p) for p in found)
+
+    sources = _get_notebook_notes("viz", None, None, mock_cli_config.notes_root)
+    assert {s.notebook for s in sources} == {"viz"}
