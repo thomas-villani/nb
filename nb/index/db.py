@@ -14,7 +14,7 @@ _logger = logging.getLogger(__name__)
 
 # Bump on any schema change. A database at another version has its cache tables dropped
 # and rebuilt (there is no migration chain); see init_db.
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 # Cache tables: everything here is derived from files and rebuilt by `nb index`.
 CACHE_SCHEMA = """
@@ -29,7 +29,6 @@ CREATE TABLE IF NOT EXISTS notes (
     mtime REAL,
     external INTEGER DEFAULT 0,    -- 1 for reference members added with `nb add`
     source_alias TEXT,             -- member name for reference members
-    todo_exclude INTEGER DEFAULT 0,
     updated_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_notes_date ON notes(date);
@@ -84,7 +83,6 @@ CREATE TABLE IF NOT EXISTS todos (
     project TEXT,
     section TEXT,
     details TEXT,
-    owner TEXT,
     parent_id TEXT REFERENCES todos(id) ON DELETE CASCADE,
     content_hash TEXT
 );

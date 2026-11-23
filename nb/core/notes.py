@@ -348,7 +348,6 @@ class NoteDetails:
     todo_count: int = 0
     mtime: float | None = None
     note_date: str | None = None
-    todo_exclude: bool = False
 
 
 def get_note_details_batch(
@@ -393,7 +392,7 @@ def get_note_details_batch(
     # Query note details
     placeholders = ",".join("?" * len(rel_paths))
     note_rows = db.fetchall(
-        f"""SELECT path, mtime, date, todo_exclude
+        f"""SELECT path, mtime, date
             FROM notes WHERE path IN ({placeholders})""",
         tuple(rel_paths),
     )
@@ -419,7 +418,6 @@ def get_note_details_batch(
                 todo_count=todo_count_map.get(rel_path, 0),
                 mtime=row["mtime"],
                 note_date=row["date"],
-                todo_exclude=bool(row["todo_exclude"]),
             )
 
     return result

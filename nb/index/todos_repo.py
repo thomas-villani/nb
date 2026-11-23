@@ -73,7 +73,6 @@ def _row_to_todo(row) -> Todo:
         children=[],  # Loaded separately if needed
         details=row["details"] if "details" in row.keys() else None,
         section=row["section"] if "section" in row.keys() else None,
-        owner=row["owner"] if "owner" in row.keys() else None,
     )
 
 
@@ -171,8 +170,8 @@ def upsert_todo(
         INSERT OR REPLACE INTO todos (
             id, content, raw_content, completed, status, source_type, source_path,
             source_external, source_alias, line_number, created_date, completed_date,
-            due_date, priority, project, parent_id, content_hash, details, section, owner
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            due_date, priority, project, parent_id, content_hash, details, section
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             todo.id,
@@ -194,7 +193,6 @@ def upsert_todo(
             None,  # content_hash not used currently
             todo.details,
             todo.section,
-            todo.owner,
         ),
     )
 
@@ -408,7 +406,6 @@ def query_todos(
     completed_date_end: date | None = None,
     overdue: bool = False,
     priority: int | None = None,
-    owner: str | None = None,
     notebooks: list[str] | None = None,
     notes: list[str] | None = None,
     sections: list[str] | None = None,
@@ -417,10 +414,8 @@ def query_todos(
     exclude_tags: list[str] | None = None,
     source_path: Path | None = None,
     parent_only: bool = True,
-    exclude_note_excluded: bool = True,
     path_sections: list[str] | None = None,
     exclude_path_sections: list[str] | None = None,
-    exclude_sections: list[tuple[str, str]] | None = None,
 ) -> list[Todo]:
     """Query todos with filters.
 
@@ -436,7 +431,6 @@ def query_todos(
         completed_date_end: Filter by completion date <= this
         overdue: Only include overdue todos
         priority: Filter by priority level (1, 2, or 3)
-        owner: Filter by owner/assignee handle (from @owner(handle))
         notebooks: Filter by notebook names (stored as project in DB)
         notes: Filter by specific note paths (relative to notes root)
         sections: Filter by section names (markdown headings, partial match)
@@ -445,10 +439,8 @@ def query_todos(
         exclude_tags: List of tags to exclude
         source_path: Filter by source file path
         parent_only: If True, only return top-level todos (not subtasks)
-        exclude_note_excluded: If True, exclude todos from notes with todo_exclude=true
         path_sections: Filter by path-based subdirectory sections (any match)
         exclude_path_sections: List of path-based sections to exclude
-        exclude_sections: List of (notebook, section) tuples to exclude by source path
 
     Returns:
         List of matching Todo objects.
@@ -466,24 +458,6 @@ def query_todos(
         joins.append("JOIN todo_tags tt ON t.id = tt.todo_id")
         conditions.append("tt.tag = ?")
         params.append(tag.lower())
-
-    # Join with notes if filtering by note-level todo_exclude
-    # Strategy:
-    # - For linked todos (source_alias set): match via source_alias (unambiguous)
-    # - For internal todos (no source_alias): match via path suffix
-    # This avoids false matches where linked todo paths accidentally match internal note paths
-    if exclude_note_excluded:
-        joins.append(
-            """LEFT JOIN notes n ON (
-                (t.source_alias IS NOT NULL AND n.source_alias = t.source_alias)
-                OR (t.source_alias IS NULL AND (
-                    t.source_path = n.path
-                    OR (n.path NOT LIKE '_:/%' AND n.path NOT LIKE '/%'
-                        AND t.source_path LIKE '%/' || n.path)
-                ))
-            )"""
-        )
-        conditions.append("(n.todo_exclude IS NULL OR n.todo_exclude = 0)")
 
     # Add joins to SQL
     if joins:
@@ -541,11 +515,6 @@ def query_todos(
         conditions.append("t.priority = ?")
         params.append(priority)
 
-    # Filter by owner/assignee (case-insensitive; handles stored lowercased)
-    if owner:
-        conditions.append("LOWER(t.owner) = ?")
-        params.append(owner.lower())
-
     # Filter by notebooks
     if notebooks:
         placeholders = ", ".join("?" for _ in notebooks)
@@ -599,16 +568,6 @@ def query_todos(
         placeholders = ", ".join("?" for _ in exclude_notebooks)
         conditions.append(f"(t.project IS NULL OR t.project NOT IN ({placeholders}))")
         params.extend(exclude_notebooks)
-
-    # Exclude specific notebook sections (subfolders) by source path
-    # Also exclude linked notes whose virtual notebook matches the section name
-    if exclude_sections:
-        for nb_name, section in exclude_sections:
-            conditions.append(
-                "(t.source_path NOT LIKE ? AND NOT (t.source_external = 1 AND t.project = ?))"
-            )
-            params.append(f"{nb_name}/{section}/%")
-            params.append(section)
 
     if exclude_tags:
         # Exclude todos that have any of the specified tags
@@ -688,15 +647,12 @@ def get_sorted_todos(
     sections: list[str] | None = None,
     exclude_notebooks: list[str] | None = None,
     priority: int | None = None,
-    owner: str | None = None,
     due_start: date | None = None,
     due_end: date | None = None,
     created_start: date | None = None,
     created_end: date | None = None,
-    exclude_note_excluded: bool = True,
     path_sections: list[str] | None = None,
     exclude_path_sections: list[str] | None = None,
-    exclude_sections: list[tuple[str, str]] | None = None,
 ) -> list[Todo]:
     """Get todos sorted by the default sorting order.
 
@@ -717,16 +673,13 @@ def get_sorted_todos(
         sections=sections,
         exclude_notebooks=exclude_notebooks,
         priority=priority,
-        owner=owner,
         due_start=due_start,
         due_end=due_end,
         created_start=created_start,
         created_end=created_end,
         parent_only=True,
-        exclude_note_excluded=exclude_note_excluded,
         path_sections=path_sections,
         exclude_path_sections=exclude_path_sections,
-        exclude_sections=exclude_sections,
     )
 
     today = date.today()

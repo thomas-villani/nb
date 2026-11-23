@@ -35,22 +35,14 @@ class TestNotebookConfig:
         nb = NotebookConfig(name="daily")
 
         assert nb.name == "daily"
-        assert nb.todo_exclude is False
         assert nb.path is None
         assert nb.is_external is False
 
     def test_external_notebook(self):
-        nb = NotebookConfig(
-            name="obsidian", path=Path("/external/vault")
-        )
+        nb = NotebookConfig(name="obsidian", path=Path("/external/vault"))
 
         assert nb.is_external is True
         assert nb.path == Path("/external/vault")
-
-    def test_todo_exclude(self):
-        nb = NotebookConfig(name="personal", todo_exclude=True)
-
-        assert nb.todo_exclude is True
 
 
 class TestLinkedNoteConfig:
@@ -193,20 +185,6 @@ class TestConfig:
         assert "daily" in names
         assert "projects" in names
 
-    def test_excluded_notebooks(self, temp_notes_root: Path):
-        cfg = Config(
-            notes_root=temp_notes_root,
-            editor="vim",
-            notebooks=[
-                NotebookConfig(name="daily"),
-                NotebookConfig(name="personal", todo_exclude=True),
-            ],
-        )
-
-        excluded = cfg.excluded_notebooks()
-        assert "personal" in excluded
-        assert "daily" not in excluded
-
     def test_get_notebook_path_internal(self, temp_config: Config):
         path = temp_config.get_notebook_path("daily")
         assert path == temp_config.notes_root / "daily"
@@ -276,13 +254,13 @@ class TestParseNotebooks:
     def test_dict_format(self):
         data = [
             {"name": "daily", "date_based": True},  # legacy key, ignored
-            {"name": "projects", "todo_exclude": True},
+            {"name": "projects", "todo_exclude": True, "sections": ["x"]},  # legacy
         ]
         result = _parse_notebooks(data)
 
         assert len(result) == 2
         assert result[0].name == "daily"
-        assert result[1].todo_exclude is True
+        assert result[1].name == "projects"
 
     def test_external_path(self):
         data = [{"name": "external", "path": "~/external"}]
@@ -339,7 +317,7 @@ class TestSaveConfig:
             editor="code",
             notebooks=[
                 NotebookConfig(name="daily"),
-                NotebookConfig(name="work", todo_exclude=True),
+                NotebookConfig(name="work", color="blue"),
             ],
         )
 
@@ -350,7 +328,7 @@ class TestSaveConfig:
 
         assert loaded.editor == "code"
         assert len(loaded.notebooks) == 2
-        assert loaded.notebooks[1].todo_exclude is True
+        assert loaded.notebooks[1].color == "blue"
 
 
 class TestEnsureDirectories:
@@ -529,7 +507,6 @@ class TestSetConfigValueBooleans:
 
         with pytest.raises(ValueError, match="Invalid boolean value"):
             set_config_value("todo.auto_complete_children", "trie")
-
 
 
 class TestSerializeDataclassFields:

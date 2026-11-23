@@ -192,10 +192,6 @@ def run_interactive_todos(
         note_list = [note_filter] if note_filter and note_filter != "All" else None
 
         # Only exclude note-excluded todos when viewing "All" notebooks/notes.
-        # When a specific notebook or note is selected, show all todos
-        # (including those from excluded notes) since user explicitly navigated there.
-        exclude_excluded = notebook_filter == "All" and note_filter == "All"
-
         # Only apply exclude_notebooks when viewing "All" notebooks.
         # When a specific notebook is selected, don't exclude it even if it's
         # in the exclude list (user explicitly navigated there).
@@ -209,7 +205,6 @@ def run_interactive_todos(
             notebooks=nb_list,
             notes=note_list,
             exclude_notebooks=effective_exclude_notebooks,
-            exclude_note_excluded=exclude_excluded,
         )
 
     def load_notes_for_notebook(notebook_filter: str | None) -> list[dict]:

@@ -353,5 +353,3 @@ class TestCreateNoteTemplate:
 
         # Default format includes day of week from config.daily_title_format
         assert "# Notes - Wednesday, November 26, 2025" in result
-
-

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import click
 
 from nb.cli.utils import console
@@ -64,7 +62,7 @@ def config_get(key: str) -> None:
 
     \b
     Notebook-specific keys (notebook.<name>.<setting>):
-      color, icon, todo_exclude
+      color, icon
 
     \b
     Run 'nb config list' for the full set of configurable settings.
@@ -95,7 +93,7 @@ def config_set(key: str, value: str) -> None:
 
     \b
     Notebook-specific keys (notebook.<name>.<setting>):
-      color, icon, todo_exclude
+      color, icon
 
     \b
     Examples:
@@ -239,129 +237,3 @@ def config_edit() -> None:
 
     console.print(f"[dim]Opening {config.config_path}...[/dim]")
     open_in_editor(config.config_path, editor=config.editor)
-
-
-@config_cmd.command("exclude")
-@click.argument("target")
-def config_exclude(target: str) -> None:
-    """Exclude a notebook or note from 'nb todo'.
-
-    TARGET can be:
-    - A notebook name (e.g., 'personal') - updates config.yaml
-    - A note path (e.g., 'projects/myproject.md') - updates frontmatter
-
-    \b
-    Examples:
-      nb config exclude personal              # Exclude 'personal' notebook
-      nb config exclude projects/myproject    # Exclude specific note
-    """
-    config = get_config()
-
-    # Check if target is a notebook name
-    nb_config = config.get_notebook(target)
-    if nb_config:
-        # Update notebook config
-        if nb_config.todo_exclude:
-            console.print(f"[dim]Notebook '{target}' is already excluded.[/dim]")
-            return
-
-        nb_config.todo_exclude = True
-        from nb.config import save_config
-
-        save_config(config)
-        console.print(f"[green]Excluded notebook:[/green] {target}")
-        return
-
-    # Treat as a note path - update frontmatter
-    note_path = Path(target)
-    if not note_path.suffix:
-        note_path = note_path.with_suffix(".md")
-
-    # Try to resolve the path
-    if not note_path.is_absolute():
-        full_path = config.notes_root / note_path
-    else:
-        full_path = note_path
-
-    if not full_path.exists():
-        console.print(f"[red]Not found:[/red] {target}")
-        console.print("[dim]Specify a notebook name or path to a note.[/dim]")
-        raise SystemExit(1)
-
-    # Update frontmatter
-    _set_note_todo_exclude(full_path, True)
-    console.print(f"[green]Excluded note:[/green] {note_path}")
-
-
-@config_cmd.command("include")
-@click.argument("target")
-def config_include(target: str) -> None:
-    """Include a notebook or note in 'nb todo'.
-
-    TARGET can be:
-    - A notebook name (e.g., 'personal') - updates config.yaml
-    - A note path (e.g., 'projects/myproject.md') - updates frontmatter
-
-    \b
-    Examples:
-      nb config include personal              # Include 'personal' notebook
-      nb config include projects/myproject    # Include specific note
-    """
-    config = get_config()
-
-    # Check if target is a notebook name
-    nb_config = config.get_notebook(target)
-    if nb_config:
-        # Update notebook config
-        if not nb_config.todo_exclude:
-            console.print(f"[dim]Notebook '{target}' is already included.[/dim]")
-            return
-
-        nb_config.todo_exclude = False
-        from nb.config import save_config
-
-        save_config(config)
-        console.print(f"[green]Included notebook:[/green] {target}")
-        return
-
-    # Treat as a note path - update frontmatter
-    note_path = Path(target)
-    if not note_path.suffix:
-        note_path = note_path.with_suffix(".md")
-
-    # Try to resolve the path
-    if not note_path.is_absolute():
-        full_path = config.notes_root / note_path
-    else:
-        full_path = note_path
-
-    if not full_path.exists():
-        console.print(f"[red]Not found:[/red] {target}")
-        console.print("[dim]Specify a notebook name or path to a note.[/dim]")
-        raise SystemExit(1)
-
-    # Update frontmatter
-    _set_note_todo_exclude(full_path, False)
-    console.print(f"[green]Included note:[/green] {note_path}")
-
-
-def _set_note_todo_exclude(path: Path, exclude: bool) -> None:
-    """Set or remove todo_exclude in a note's frontmatter.
-
-    Args:
-        path: Path to the note file
-        exclude: True to exclude, False to include
-    """
-    import frontmatter
-
-    with path.open(encoding="utf-8") as f:
-        post = frontmatter.load(f)
-
-    if exclude:
-        post.metadata["todo_exclude"] = True
-    else:
-        # Remove the key if it exists (False is the default)
-        post.metadata.pop("todo_exclude", None)
-
-    with path.open("w", encoding="utf-8") as f:
-        f.write(frontmatter.dumps(post))

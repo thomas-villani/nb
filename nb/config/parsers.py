@@ -21,7 +21,6 @@ from .models import (
     RaindropConfig,
     RecorderConfig,
     SearchConfig,
-    SectionConfig,
     TodoConfig,
     TodoViewConfig,
 )
@@ -64,31 +63,18 @@ def _parse_notebooks(data: list[Any]) -> list[NotebookConfig]:
             # Old format: just a string name
             result.append(NotebookConfig(name=item))
         elif isinstance(item, dict):
-            # Dict with name and optional settings. A legacy `date_based` key is
-            # ignored: every notebook now has flat dailies (nb.core.daily).
+            # Dict with name and optional settings. Legacy keys are ignored:
+            # `date_based` (every notebook now has flat dailies, nb.core.daily) and
+            # `todo_exclude` / `sections` (nb todo is scoped by directory instead).
             ext_path = None
             if "path" in item:
                 ext_path = expand_path(item["path"])
-            # Parse sections
-            sections = []
-            for sec_item in item.get("sections", []):
-                if isinstance(sec_item, str):
-                    sections.append(SectionConfig(name=sec_item))
-                elif isinstance(sec_item, dict):
-                    sections.append(
-                        SectionConfig(
-                            name=sec_item["name"],
-                            todo_exclude=sec_item.get("todo_exclude", False),
-                        )
-                    )
             result.append(
                 NotebookConfig(
                     name=item["name"],
-                    todo_exclude=item.get("todo_exclude", False),
                     path=ext_path,
                     color=item.get("color"),
                     icon=item.get("icon"),
-                    sections=sections,
                 )
             )
     return result

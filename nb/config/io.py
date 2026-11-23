@@ -199,28 +199,18 @@ def _serialize_notebook(nb: NotebookConfig) -> dict[str, Any]:
     """Serialize a NotebookConfig to a dict.
 
     Always includes: name
-    Conditionally includes: todo_exclude (if True), path, color, icon, sections (if not None/empty)
+    Conditionally includes: path, color, icon (if set)
 
     """
     result: dict[str, Any] = {
         "name": nb.name,
     }
-    if nb.todo_exclude:
-        result["todo_exclude"] = True
     if nb.path is not None:
         result["path"] = str(nb.path)
     if nb.color is not None:
         result["color"] = nb.color
     if nb.icon is not None:
         result["icon"] = nb.icon
-    if nb.sections:
-        sections_data = []
-        for sec in nb.sections:
-            sec_dict: dict[str, Any] = {"name": sec.name}
-            if sec.todo_exclude:
-                sec_dict["todo_exclude"] = True
-            sections_data.append(sec_dict)
-        result["sections"] = sections_data
     return result
 
 
@@ -424,7 +414,6 @@ def init_config(notes_root: Path | None = None) -> Config:
 
 def add_notebook(
     name: str,
-    todo_exclude: bool = False,
     path: Path | None = None,
     color: str | None = None,
     icon: str | None = None,
@@ -433,7 +422,6 @@ def add_notebook(
 
     Args:
         name: Name of the notebook
-        todo_exclude: Whether to exclude from nb todo by default
         path: External path (None for internal notebook)
         color: Display color for the notebook
         icon: Display icon/emoji for the notebook
@@ -457,7 +445,6 @@ def add_notebook(
     # Create the notebook config
     nb = NotebookConfig(
         name=name,
-        todo_exclude=todo_exclude,
         path=path,
         color=color,
         icon=icon,

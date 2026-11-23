@@ -48,7 +48,6 @@ CONFIGURABLE_SETTINGS = {
 NOTEBOOK_SETTINGS = {
     "color": "Display color (e.g., blue, green, #ff5500)",
     "icon": "Display icon/emoji (e.g., 📝, 🔧, or name like 'wrench')",
-    "todo_exclude": "Exclude from nb todo by default (true/false)",
 }
 
 # Map of emoji names to emoji characters for convenient CLI input
@@ -535,11 +534,7 @@ def set_config_value(key: str, value: str) -> bool:
         if setting not in NOTEBOOK_SETTINGS:
             return False
 
-        if setting == "todo_exclude":
-            nb.todo_exclude = parse_bool_strict(
-                value, f"notebook.{nb_name}.todo_exclude"
-            )
-        elif setting == "color":
+        if setting == "color":
             # Validate and set color
             if value.lower() in ("", "none"):
                 nb.color = None

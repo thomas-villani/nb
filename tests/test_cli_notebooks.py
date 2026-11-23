@@ -52,17 +52,6 @@ class TestNotebooksCreate:
         # Verify directory was created
         assert (mock_cli_config.notes_root / "ideas").exists()
 
-
-    def test_create_todo_exclude_notebook(
-        self, cli_runner: CliRunner, mock_cli_config: Config
-    ):
-        """Test creating a notebook excluded from todos."""
-        result = cli_runner.invoke(
-            cli, ["notebooks", "create", "archive", "--todo-exclude"]
-        )
-        assert result.exit_code == 0
-        assert "Excluded" in result.output or "archive" in result.output
-
     def test_create_external_notebook(
         self, cli_runner: CliRunner, mock_cli_config: Config, tmp_path: Path
     ):

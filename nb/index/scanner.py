@@ -57,7 +57,6 @@ class NoteData:
     full_path: Path
     content: str
     mtime: float | None
-    todo_exclude: int
     all_links: list[LinkTuple]
     normalized_path: str
     note_id: str
@@ -105,24 +104,21 @@ def _extract_note_data(path: Path, notes_root: Path) -> NoteData | None:
     except (OSError, UnicodeDecodeError):
         content = ""
 
-    # Check for todo_exclude in frontmatter and extract links
+    # Extract links
     from nb.utils.markdown import (
         extract_all_links,
         extract_frontmatter_links,
-        extract_todo_exclude,
         parse_note_file,
     )
 
     try:
         meta, body = parse_note_file(full_path)
-        todo_exclude = 1 if extract_todo_exclude(meta) else 0
         # Extract all links from body (wiki + markdown) and frontmatter
         body_links = extract_all_links(body)
         frontmatter_links = extract_frontmatter_links(meta)
         all_links = body_links + frontmatter_links
     except Exception as e:
         _logger.warning("Failed to parse note %s: %s", path, e)
-        todo_exclude = 0
         all_links = []
 
     # Get sections for path-based subdirectory hierarchy
@@ -139,7 +135,6 @@ def _extract_note_data(path: Path, notes_root: Path) -> NoteData | None:
         full_path=full_path,
         content=content,
         mtime=mtime,
-        todo_exclude=todo_exclude,
         all_links=all_links,
         normalized_path=normalized_path,
         note_id=note_id,
@@ -160,8 +155,8 @@ def _persist_note_to_db(data: NoteData, db: Database) -> None:
     # Upsert note
     db.execute(
         """
-        INSERT OR REPLACE INTO notes (id, path, title, date, notebook, content_hash, content, mtime, todo_exclude, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO notes (id, path, title, date, notebook, content_hash, content, mtime, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             data.note_id,
@@ -172,7 +167,6 @@ def _persist_note_to_db(data: NoteData, db: Database) -> None:
             data.note.content_hash,
             data.content,
             data.mtime,
-            data.todo_exclude,
             datetime.now().isoformat(),
         ),
     )
@@ -707,7 +701,6 @@ def index_linked_note(
     notebook: str,
     alias: str,
     notes_root: Path | None = None,
-    todo_exclude: bool = False,
     sync: bool = True,
     section: str | None = None,
 ) -> None:
@@ -718,7 +711,6 @@ def index_linked_note(
         notebook: Notebook name for the note.
         alias: Alias of the linked note source.
         notes_root: Override notes root directory.
-        todo_exclude: Whether to exclude todos from this linked note.
         sync: Whether to sync changes (like normalizing due dates) back to the file.
 
     """
@@ -749,24 +741,16 @@ def index_linked_note(
     except (OSError, UnicodeDecodeError):
         content = ""
 
-    # Determine effective todo_exclude with proper precedence:
-    # 1. If frontmatter explicitly sets todo_exclude (true OR false), use that
-    # 2. Otherwise, inherit from link config OR notebook config
     from nb.utils.markdown import (
         extract_all_links,
         extract_frontmatter_links,
         parse_note_file,
     )
 
-    frontmatter_has_explicit_value = False
-    frontmatter_exclude = False
     all_links: list[tuple[str, str, str, bool]] = []
 
     try:
         meta, body = parse_note_file(path)
-        if "todo_exclude" in meta:
-            frontmatter_has_explicit_value = True
-            frontmatter_exclude = bool(meta.get("todo_exclude", False))
         # Extract all links from body (wiki + markdown) and frontmatter
         body_links = extract_all_links(body)
         frontmatter_links = extract_frontmatter_links(meta)
@@ -774,30 +758,17 @@ def index_linked_note(
     except Exception as e:
         _logger.debug("Failed to parse note frontmatter %s: %s", path, e)
 
-    # Check notebook-level todo_exclude from config.yaml
-    config = get_config()
-    nb_config = config.get_notebook(notebook)
-    notebook_exclude = nb_config.todo_exclude if nb_config else False
-
-    # Precedence: frontmatter > link config/notebook config
-    if frontmatter_has_explicit_value:
-        # Frontmatter explicitly set - use its value (can be True OR False)
-        effective_todo_exclude = frontmatter_exclude
-    else:
-        # Inherit from link config OR notebook config
-        effective_todo_exclude = todo_exclude or notebook_exclude
-
     db = get_db()
 
     note_path = db_path(path, notes_root)
     note_id = make_note_id(path)
 
-    # Upsert note with external flag and todo_exclude
+    # Upsert note with external flag
     db.execute(
         """
         INSERT OR REPLACE INTO notes
-        (id, path, title, date, notebook, content_hash, content, mtime, external, source_alias, todo_exclude, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, path, title, date, notebook, content_hash, content, mtime, external, source_alias, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             note_id,
@@ -810,7 +781,6 @@ def index_linked_note(
             mtime,
             1,  # external = True
             alias,
-            1 if effective_todo_exclude else 0,
             datetime.now().isoformat(),
         ),
     )
@@ -890,8 +860,8 @@ def _index_converted_member(
     db.execute(
         """
         INSERT OR REPLACE INTO notes
-        (id, path, title, date, notebook, content_hash, content, mtime, external, source_alias, todo_exclude, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0, ?)
+        (id, path, title, date, notebook, content_hash, content, mtime, external, source_alias, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
         """,
         (
             make_note_id(path),

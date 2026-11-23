@@ -8,30 +8,13 @@ from typing import Any
 
 
 @dataclass
-class SectionConfig:
-    """Configuration for a section (subfolder) within a notebook.
-
-    Sections are created when merging a notebook into another with --section,
-    or can be manually configured. Each section can override notebook-level settings
-    like todo_exclude.
-    """
-
-    name: str
-    todo_exclude: bool = (
-        False  # If True, exclude this section from `nb todo` by default
-    )
-
-
-@dataclass
 class NotebookConfig:
     """Configuration for a notebook."""
 
     name: str
-    todo_exclude: bool = False  # If True, exclude from `nb todo` by default
     path: Path | None = None  # Notebook directory (None = notes_root/name)
     color: str | None = None  # Display color (e.g., "blue", "green", "#ff5500")
     icon: str | None = None  # Display icon/emoji (e.g., "📝", "🔧")
-    sections: list[SectionConfig] = field(default_factory=list)  # Per-section settings
 
     @property
     def is_external(self) -> bool:
@@ -47,9 +30,6 @@ class LinkedNoteConfig:
     alias: str
     notebook: str  # Target notebook name (required)
     recursive: bool = True  # For directories, scan recursively
-    todo_exclude: bool = (
-        False  # Exclude todos from nb todo (unless explicitly requested)
-    )
     sync: bool = True  # Sync todo completions back to source file
     section: str | None = None  # Section within the notebook
 
@@ -360,19 +340,6 @@ class Config:
         """Get list of notebook names."""
         return [nb.name for nb in self.notebooks]
 
-    def excluded_notebooks(self) -> list[str]:
-        """Get list of notebooks excluded from todo by default."""
-        return [nb.name for nb in self.notebooks if nb.todo_exclude]
-
-    def excluded_sections(self) -> list[tuple[str, str]]:
-        """Get list of (notebook, section) pairs excluded from todo by default."""
-        result = []
-        for nb in self.notebooks:
-            for sec in nb.sections:
-                if sec.todo_exclude:
-                    result.append((nb.name, sec.name))
-        return result
-
     def get_notebook_path(self, name: str) -> Path | None:
         """Get the filesystem path for a notebook.
 
@@ -460,7 +427,6 @@ editor: micro
 
 # Notebook registry. Each notebook keeps its dailies in <notebook>/daily/YYYY-MM-DD.md
 # (the notebook named "daily" holds them at its root).
-# Set todo_exclude: true to exclude from `nb todo` by default
 # Set path: to use an external directory as a notebook
 # Set color: to customize display color (e.g., blue, green, #ff5500)
 # Set icon: to add an emoji/icon prefix (e.g., 📝, 🔧)
@@ -473,7 +439,6 @@ notebooks:
   - name: work
     color: blue
   - name: personal
-    todo_exclude: true
     color: green
   # External notebook example:
   # - name: obsidian

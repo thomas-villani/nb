@@ -97,20 +97,12 @@ def notebooks_list(verbose: bool) -> None:
 @notebooks_cmd.command("create")
 @click.argument("name")
 @click.option("--from", "from_path", help="External path to use as notebook")
-@click.option(
-    "--todo-exclude", "-x", is_flag=True, help="Exclude from nb todo by default"
-)
-def notebooks_create(
-    name: str,
-    from_path: str | None,
-    todo_exclude: bool,
-) -> None:
+def notebooks_create(name: str, from_path: str | None) -> None:
     """Create a new notebook.
 
     Examples:
         nb notebooks create ideas
         nb notebooks create obsidian --from ~/Documents/Obsidian/vault
-        nb notebooks create personal --todo-exclude
 
     """
     from nb.config import add_notebook, expand_path
@@ -129,7 +121,6 @@ def notebooks_create(
     try:
         nb = add_notebook(
             name=name,
-            todo_exclude=todo_exclude,
             path=ext_path,
         )
 
@@ -141,9 +132,6 @@ def notebooks_create(
             config = get_config()
             console.print(f"[green]Created notebook:[/green] {name}")
             console.print(f"[dim]Location: {config.notes_root / name}[/dim]")
-
-        if todo_exclude:
-            console.print("[dim]Excluded from nb todo by default[/dim]")
 
     except ValueError as e:
         console.print(f"[red]Error:[/red] {e}")
@@ -275,35 +263,7 @@ def notebooks_merge(
         f"[green]Merged {len(moves)} note(s)[/green] from '{source}' into {dest_desc}"
     )
 
-    # Register the section in the target notebook's config
     if section:
-        config = get_config()
-        source_config = config.get_notebook(source)
-        source_excluded = source_config.todo_exclude if source_config else False
-
-        from nb.config.models import SectionConfig
-
-        target_config = config.get_notebook(target)
-        if target_config:
-            existing = next(
-                (s for s in target_config.sections if s.name == section), None
-            )
-            if existing:
-                if source_excluded:
-                    existing.todo_exclude = True
-            else:
-                target_config.sections.append(
-                    SectionConfig(name=section, todo_exclude=source_excluded)
-                )
-
-            from nb.config.io import save_config as _save_config
-
-            _save_config(config)
-            if source_excluded:
-                console.print(
-                    f"[dim]Section '{section}' inherits todo_exclude from '{source}'.[/dim]"
-                )
-
         # Warn about linked notes that reference the source notebook
         from nb.core.links import list_linked_notes
 

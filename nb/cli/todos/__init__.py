@@ -358,25 +358,8 @@ def todo(
 
     # Resolve exclude notebooks with fuzzy matching
     all_excluded_notebooks: list[str] | None = None
-    all_excluded_sections: list[tuple[str, str]] | None = None
-    if not effective_notebooks and not effective_notes:
-        # Apply exclusions only when not filtering by specific notebooks/notes
-        if show_all:
-            # --all overrides config exclusions but respects CLI exclusions
-            all_excluded_notebooks = (
-                list(exclude_notebook) if exclude_notebook else None
-            )
-        else:
-            # Merge config exclusions with CLI exclusions
-            config_excluded = config.excluded_notebooks() or []
-            all_excluded_notebooks = list(set(config_excluded) | set(exclude_notebook))
-            if not all_excluded_notebooks:
-                all_excluded_notebooks = None
-
-            # Section-level exclusions from config
-            config_excluded_sections = config.excluded_sections()
-            if config_excluded_sections:
-                all_excluded_sections = config_excluded_sections
+    if not effective_notebooks and not effective_notes and exclude_notebook:
+        all_excluded_notebooks = list(exclude_notebook)
 
     # Get sort order
     effective_sort = sort_by or config.todo.default_sort
@@ -409,7 +392,6 @@ def todo(
         notes=effective_notes if effective_notes else None,
         sections=effective_heading_sections if effective_heading_sections else None,
         exclude_notebooks=all_excluded_notebooks,
-        exclude_sections=all_excluded_sections,
         path_sections=all_section_args if all_section_args else None,
         exclude_path_sections=list(exclude_section) if exclude_section else None,
         hide_later=hide_later,
@@ -417,7 +399,6 @@ def todo(
         focus=focus,
         sort_by=effective_sort,
         include_completed=include_completed,
-        exclude_note_excluded=not show_all,
         limit=limit,
         offset=offset,
         expand=expand,
@@ -1099,8 +1080,6 @@ def todo_show(todo_id: str, copy_to_clip: bool) -> None:
         console.print(f"Due: {t.due_date}")
     if t.priority:
         console.print(f"Priority: {t.priority.value}")
-    if t.owner:
-        console.print(f"Owner: @{t.owner}")
     if t.tags:
         console.print(f"Tags: {', '.join(t.tags)}")
     if t.notebook:
@@ -1376,23 +1355,9 @@ def todo_review(
             console.print(f"[yellow]Note not found: {note_ref}[/yellow]")
             raise SystemExit(1)
 
-    # Get excluded notebooks
-    # - CLI --exclude-notebook flags always apply (user explicitly requested)
-    # - Config exclusions only apply when not using --all (--all overrides config, not CLI)
-    # - Skip all exclusions when filtering by specific notebooks or notes
     all_excluded_notebooks: list[str] | None = None
-    if not effective_notebooks and not effective_notes:
-        if show_all:
-            # --all overrides config exclusions, but respect CLI --exclude-notebook
-            all_excluded_notebooks = (
-                list(exclude_notebook) if exclude_notebook else None
-            )
-        else:
-            # Merge config exclusions with CLI exclusions
-            config_excluded = config.excluded_notebooks() or []
-            all_excluded_notebooks = list(set(config_excluded) | set(exclude_notebook))
-            if not all_excluded_notebooks:
-                all_excluded_notebooks = None
+    if not effective_notebooks and not effective_notes and exclude_notebook:
+        all_excluded_notebooks = list(exclude_notebook)
 
     # Convert to proper types
     notebooks_filter = effective_notebooks if effective_notebooks else None
@@ -1477,7 +1442,6 @@ def todo_all_done(
             status=TodoStatus.IN_PROGRESS,
             notes=[normalized_path],
             parent_only=False,  # Include subtasks
-            exclude_note_excluded=False,  # Don't exclude - user explicitly asked
         )
     else:
         # Get all incomplete todos (PENDING + IN_PROGRESS)
@@ -1485,7 +1449,6 @@ def todo_all_done(
             completed=False,
             notes=[normalized_path],
             parent_only=False,  # Include subtasks
-            exclude_note_excluded=False,  # Don't exclude - user explicitly asked
         )
 
     if not todos:
@@ -1635,7 +1598,6 @@ def todo_completed(
         notebooks=effective_notebooks if effective_notebooks else None,
         tag=tag,
         parent_only=True,
-        exclude_note_excluded=False,  # Show all completed todos
     )
 
     if not todos:

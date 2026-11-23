@@ -98,15 +98,6 @@ def extract_date(meta: dict[str, Any], path: Path) -> date | None:
     return parse_date_from_filename(path.name)
 
 
-def extract_todo_exclude(meta: dict[str, Any]) -> bool:
-    """Check if note has todo_exclude: true in frontmatter.
-
-    Returns True if todos from this note should be excluded from
-    default 'nb todo' display.
-    """
-    return bool(meta.get("todo_exclude", False))
-
-
 def extract_tags(meta: dict[str, Any], body: str) -> list[str]:
     """Extract tags from a note's frontmatter.
 

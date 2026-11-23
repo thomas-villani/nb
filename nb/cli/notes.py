@@ -1104,10 +1104,6 @@ def list_notes_cmd(
                 mtime_str = mtime_dt.strftime("%b %d")
             parts.append(f"[dim]mod: {mtime_str}[/dim]")
 
-        # Excluded status
-        if d.todo_exclude:
-            parts.append("[red]excluded[/red]")
-
         return "  ".join(parts)
 
     def filter_notes_by_sections(

@@ -209,7 +209,6 @@ def _query_todos_for_kanban_column(
         "notebooks": notebooks,
         "exclude_notebooks": exclude_notebooks,
         "parent_only": True,
-        "exclude_note_excluded": True,
     }
 
     # Handle status filter

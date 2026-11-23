@@ -213,7 +213,6 @@ class TestGetDefaultTranscriptNotebook:
         result = get_default_transcript_notebook()
         assert result == "daily"
 
-
     def test_returns_first_notebook_when_no_date_based(
         self, temp_notes_root, monkeypatch
     ):
@@ -276,5 +275,7 @@ class TestNotebookNotePath:
         text = path.read_text(encoding="utf-8")
         assert "title: My Idea" in text and "# My Idea" in text
         path.write_text("kept", encoding="utf-8")
-        assert ensure_notebook_note("projects", "my-idea").read_text(encoding="utf-8") == "kept"
-
+        assert (
+            ensure_notebook_note("projects", "my-idea").read_text(encoding="utf-8")
+            == "kept"
+        )

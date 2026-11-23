@@ -89,9 +89,6 @@ def run_review(
     today = date.today()
     _week_start, week_end = get_week_range()
 
-    # Don't exclude note-level todo_exclude when filtering by specific notebooks/notes
-    exclude_note_excluded = not notebooks and not notes
-
     if scope == "all":
         todos = get_sorted_todos(
             completed=False,
@@ -100,7 +97,6 @@ def run_review(
             notebooks=notebooks,
             notes=notes,
             exclude_notebooks=exclude_notebooks,
-            exclude_note_excluded=exclude_note_excluded,
         )
     elif scope == "weekly":
         todos = get_sorted_todos(
@@ -111,7 +107,6 @@ def run_review(
             notebooks=notebooks,
             notes=notes,
             exclude_notebooks=exclude_notebooks,
-            exclude_note_excluded=exclude_note_excluded,
         )
         # Also include no-due-date items
         no_date_todos = query_todos(
@@ -121,7 +116,6 @@ def run_review(
             notebooks=notebooks,
             notes=notes,
             exclude_notebooks=exclude_notebooks,
-            exclude_note_excluded=exclude_note_excluded,
         )
         no_date_todos = [t for t in no_date_todos if t.due_date is None]
         existing_ids = {t.id for t in todos}
@@ -138,7 +132,6 @@ def run_review(
             notebooks=notebooks,
             notes=notes,
             exclude_notebooks=exclude_notebooks,
-            exclude_note_excluded=exclude_note_excluded,
         )
         # Add due today
         today_todos = query_todos(
@@ -150,7 +143,6 @@ def run_review(
             notebooks=notebooks,
             notes=notes,
             exclude_notebooks=exclude_notebooks,
-            exclude_note_excluded=exclude_note_excluded,
         )
         existing_ids = {t.id for t in todos}
         for t in today_todos:
@@ -166,7 +158,6 @@ def run_review(
                 notebooks=notebooks,
                 notes=notes,
                 exclude_notebooks=exclude_notebooks,
-                exclude_note_excluded=exclude_note_excluded,
             )
             no_date_todos = [t for t in no_date_todos if t.due_date is None]
             existing_ids = {t.id for t in todos}
