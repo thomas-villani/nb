@@ -13,7 +13,14 @@ from nb.models import Todo
 
 from .formatters import TODO_ID_DISPLAY_LEN
 
-ACTIONS = {"m": "move", "d": "done", "x": "delete", "s": "skip", "q": "quit"}
+ACTIONS = {
+    "m": "move",
+    "p": "progress",
+    "d": "done",
+    "x": "delete",
+    "s": "skip",
+    "q": "quit",
+}
 
 
 def _general_todos() -> list[Todo]:
@@ -31,7 +38,9 @@ def _general_todos() -> list[Todo]:
 
 
 def _describe(t: Todo) -> str:
-    bits = [f"[bold]{t.content}[/bold]"]
+    bits = [f"[bold]{escape(t.content)}[/bold]"]
+    if t.in_progress:
+        bits.append("[yellow]in progress[/yellow]")
     if t.due_date:
         bits.append(f"[yellow]due {t.due_date_only}[/yellow]")
     if t.priority:
@@ -94,6 +103,21 @@ def _done(t: Todo) -> bool:
     return True
 
 
+def _start(t: Todo) -> bool:
+    """Mark T in progress ([^]) where it is; it stays on the general list."""
+    from nb.core.todos import set_todo_status_in_file
+    from nb.index.todos_repo import update_todo_status
+    from nb.models import TodoStatus
+
+    line = set_todo_status_in_file(
+        t.source.path, t.line_number, TodoStatus.IN_PROGRESS, expected_content=t.content
+    )
+    if line is None:
+        return False
+    update_todo_status(t.id, TodoStatus.IN_PROGRESS)
+    return True
+
+
 def run_triage() -> None:
     """The interactive loop. Each action re-reads the list, so line numbers stay true."""
     from nb.core.context import resolve_context
@@ -106,16 +130,17 @@ def run_triage() -> None:
         return
 
     skipped: set[str] = set()
+    started: set[str] = set()  # marked in progress this round: still here, but handled
     handled = 0
     while True:
-        pending = [t for t in _general_todos() if t.id not in skipped]
+        pending = [t for t in _general_todos() if t.id not in skipped | started]
         if not pending:
             break
         t = pending[0]
         console.print(f"\n[cyan]General[/cyan] [dim]({len(pending)} left)[/dim]")
         console.print(f"  {_describe(t)}")
         choice = Prompt.ask(
-            escape("  [m]ove  [d]one  [x] delete  [s]kip  [q]uit"),
+            escape("  [m]ove  [p] in progress  [d]one  [x] delete  [s]kip  [q]uit"),
             choices=list(ACTIONS),
             show_choices=False,
             default="s",
@@ -133,6 +158,18 @@ def run_triage() -> None:
             path = _move(t, *dest)
             label = f"{dest[0]}/{dest[1]}" if dest[1] else dest[0]
             console.print(f"  [green]Moved to {label}[/green] [dim]({path.name})[/dim]")
+        elif action == "progress":
+            if t.in_progress:
+                console.print("  [dim]Already in progress[/dim]")
+            elif _start(t):
+                console.print(
+                    "  [yellow]In progress[/yellow] [dim](stays on General)[/dim]"
+                )
+            else:
+                console.print("  [red]Could not update the file; skipping.[/red]")
+                skipped.add(t.id)
+                continue
+            started.add(t.id)
         elif action == "done":
             if _done(t):
                 console.print("  [green]Done[/green]")

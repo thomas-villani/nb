@@ -98,8 +98,9 @@ class TestListing:
 
 
 class TestCarryOver:
-    def test_open_todos_from_earlier_this_week(self, mock_config: Config):
-        _write(daily.daily_path(date(2025, 11, 21), "work"), "- [ ] last week's item")
+    def test_open_todos_from_earlier_days(self, mock_config: Config):
+        _write(daily.daily_path(date(2025, 10, 2), "work"), "- [ ] last month's item")
+        _write(daily.daily_path(date(2025, 11, 21), "work"), "- [x] last week's done")
         _write(
             daily.daily_path(date(2025, 11, 24), "work"),
             "- [ ] monday open\n- [x] monday done",
@@ -109,19 +110,26 @@ class TestCarryOver:
             "- [^] tuesday started\n  - [ ] child",
         )
         _write(daily.daily_path(WED, "work"), "- [ ] today's own")
+        _write(daily.daily_path(date(2026, 1, 2), "work"), "- [ ] the future")
         _write(daily.daily_path(date(2025, 11, 24), "projects"), "- [ ] other notebook")
 
         carried = daily.carry_over_todos(WED, "work")
         assert [c.todo.content for c in carried] == [
+            "last month's item",
             "monday open",
             "tuesday started",
             "child",
         ]
-        assert [c.day.day for c in carried] == [24, 25, 25]
+        assert [c.day for c in carried] == [
+            date(2025, 10, 2),
+            date(2025, 11, 24),
+            date(2025, 11, 25),
+            date(2025, 11, 25),
+        ]
 
-    def test_monday_has_nothing_to_carry(self, mock_config: Config):
-        _write(daily.daily_path(date(2025, 11, 23), "work"), "- [ ] sunday")
-        assert daily.carry_over_todos(date(2025, 11, 24), "work") == []
+    def test_nothing_open_nothing_carried(self, mock_config: Config):
+        _write(daily.daily_path(date(2025, 11, 20), "work"), "- [x] all done\nprose")
+        assert daily.carry_over_todos(WED, "work") == []
 
 
 @pytest.fixture
@@ -151,10 +159,12 @@ class TestCommands:
         self, cli_runner: CliRunner, mock_cli_config: Config, frozen_wed
     ):
         _write(daily.daily_path(date(2025, 11, 24), "work"), "- [ ] ship the report")
+        _write(daily.daily_path(date(2025, 11, 14), "work"), "- [ ] call the bank")
         result = cli_runner.invoke(cli, ["-s", "today", "-n", "work"])
         assert result.exit_code == 0, result.output
-        assert "Open from earlier this week (1)" in result.output
-        assert "ship the report" in result.output
+        assert "Open from earlier days (2)" in result.output
+        assert "Mon" in result.output and "ship the report" in result.output
+        assert "Nov 14" in result.output and "call the bank" in result.output
 
     def test_today_all(
         self, cli_runner: CliRunner, mock_cli_config: Config, frozen_wed

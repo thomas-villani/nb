@@ -68,8 +68,9 @@ freely, but never put non-derivable data in a cache table or drop a state table.
   default notebook explicitly, since its working directory means nothing. Go through
   `daily_path` / `ensure_daily` / `append_daily` (or the `nb.core.notes` wrappers
   `get_daily_note_path` / `ensure_daily_note` / `append_to_daily_note`); don't build the
-  path by hand. `carry_over_todos` is the read-time "open from earlier this week" view that
-  `nb today` prints. It parses the earlier dailies directly and copies nothing.
+  path by hand. `carry_over_todos` is the read-time "open from earlier days" view that
+  `nb today` prints: every earlier daily of the notebook, no cutoff, so nothing unfinished gets
+  lost. It parses those dailies directly (skipping files with no open checkbox) and copies nothing.
 - **Search**: lexical only. `notes_fts` is an external-content FTS5 table over
   `notes(title, content)` kept in sync by triggers (see `CACHE_SCHEMA`), so anything written to
   `notes` is searchable. BM25 ranking, title weighted 5x. The triggers rely on
@@ -264,7 +265,7 @@ nb add <path>... [-n nb/section] [-s section] [--copy] [--alias] [--no-recursive
 nb remove <name|path>              # drop a reference member (never deletes the file)
 nb notebooks                       # registry: path, member count, default, current (*)
 nb log --plain "text"              # append text without a timestamp (the old `nb add TEXT`)
-nb today [-n nb] [--all]           # the context notebook's daily (+ open todos from earlier this week)
+nb today [-n nb] [--all]           # the context notebook's daily (+ open todos from earlier dailies)
 nb week [-1] [-n nb] [--all]       # this (or an earlier) week's dailies, oldest first
 ```
 
@@ -286,7 +287,7 @@ notebook (cwd or `-n nb/section`) -> that directory's todo file (`todo_file_for`
 `todo.md`/`TODO.md`, else a new `todo.md`); outside any notebook -> General. In the `daily`
 notebook, adds go to today's daily.
 
-`nb todo triage` (`nb/cli/todos/triage.py`) walks General one item at a time (move / done /
+`nb todo triage` (`nb/cli/todos/triage.py`) walks General one item at a time (move / in progress / done /
 delete / skip); it re-reads the list after every action. The TUI (`nb/tui/todos.py`) pins
 General in its Notebooks panel, groups rows by scope, and `m` moves a todo. Moving goes through
 `move_todo` / `move_todos_batch`, which also drop the old index rows.

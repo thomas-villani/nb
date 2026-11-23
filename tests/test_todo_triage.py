@@ -70,3 +70,15 @@ def test_triage_empty(cli_runner: CliRunner, mock_cli_config: Config):
     result = cli_runner.invoke(cli, ["todo", "triage"])
     assert result.exit_code == 0, result.output
     assert "Nothing to triage" in result.output
+
+
+def test_triage_marks_in_progress(
+    cli_runner: CliRunner, mock_cli_config: Config, general: Path
+):
+    # file me -> p (stays, moves on); finish me -> q
+    result = cli_runner.invoke(cli, ["todo", "triage"], input="p\nq\n")
+    assert result.exit_code == 0, result.output
+    assert "In progress" in result.output and "Triaged 1" in result.output
+    assert "finish me" in result.output  # went on to the next item
+    text = general.read_text(encoding="utf-8")
+    assert "- [^] file me" in text and "- [ ] finish me" in text

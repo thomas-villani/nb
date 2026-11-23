@@ -154,8 +154,8 @@ nested daily paths; `todo_exclude` and per-section config; `nb link` (replaced b
 - `nb today` creates the file on first use. Appends still go through one helper so formatting is
   consistent.
 - `nb week` provides the "what happened earlier this week" view that weekly files used to give.
-- **Carry-over**: `nb today` shows open todos from earlier dailies in the same week, under the day's
-  note. This is a read-time view, not a copy, so completing an item marks it in its original file.
+- **Carry-over**: `nb today` shows open todos from all earlier dailies of the notebook, under the
+  day's note. There is no cutoff: an unfinished item keeps showing until it is done or moved. This is a read-time view, not a copy, so completing an item marks it in its original file.
 
 ## Todos
 
@@ -187,7 +187,7 @@ work as today within the chosen scope.
 ### Triage
 
 `nb todo triage` walks the general list one item at a time: **m**ove (fuzzy pick a notebook/section),
-**d**one, **x** delete, **s**kip. It is built on the existing `move_todo` / `move_todos_batch`. The TUI
+**p** in progress (stays on the list), **d**one, **x** delete, **s**kip. It is built on the existing `move_todo` / `move_todos_batch`. The TUI
 gets the same flow as a mode.
 
 ## `nb open` resolution

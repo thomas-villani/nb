@@ -58,16 +58,29 @@ _DAILY_NOTEBOOK_HELP = (
 
 
 def _print_carry_over(carried: list) -> None:
-    """Open todos from earlier dailies this week (see nb.core.daily.carry_over_todos)."""
+    """Open todos from earlier dailies (see nb.core.daily.carry_over_todos).
+
+    Days in the current week show as the weekday, older ones as the date.
+    """
     if not carried:
         return
     from rich.markup import escape
 
-    console.print(f"[bold]Open from earlier this week ({len(carried)})[/bold]")
+    from nb.core.daily import week_bounds
+
+    week_start, _ = week_bounds(date.today())
+    console.print(f"[bold]Open from earlier days ({len(carried)})[/bold]")
     for item in carried:
         box = "[^]" if item.todo.in_progress else "[ ]"
+        day = item.day
+        if day >= week_start:
+            label = day.strftime("%a")
+        elif day.year == date.today().year:
+            label = day.strftime("%b %d")
+        else:
+            label = day.isoformat()
         console.print(
-            f"  [dim]{item.day.strftime('%a')}[/dim]  {escape(box)} "
+            f"  [dim]{label:<6}[/dim]  {escape(box)} "
             f"{escape(item.todo.content)}  [dim]{item.todo.id[:6]}[/dim]"
         )
     console.print()
@@ -123,7 +136,7 @@ def today(ctx: click.Context, notebook: str | None, all_notebooks: bool) -> None
 
     Dailies are per notebook (<notebook>/daily/YYYY-MM-DD.md): the one for the
     notebook you're in, else the default notebook. Open todos from earlier dailies
-    this week are listed alongside.
+    (any date, until they are done) are listed alongside.
 
     \b
     Examples:

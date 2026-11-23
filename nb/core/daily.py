@@ -147,18 +147,24 @@ class CarriedTodo:
 def carry_over_todos(
     dt: date | None = None, notebook: str | None = None
 ) -> list[CarriedTodo]:
-    """Open todos from NOTEBOOK's earlier dailies in DT's week (Monday up to the day before).
+    """Open todos from all of NOTEBOOK's dailies before DT, oldest first.
 
-    A read-time view: nothing is copied, so completing an item marks it in its original
-    daily. Files are parsed directly (at most six), so the view is current without an
-    index pass.
+    Nothing expires: an unfinished item keeps showing until it is done, moved or
+    deleted. A read-time view: nothing is copied, so completing an item marks it in its
+    original daily. Files are parsed directly, so the view is current without an index
+    pass; a file with no open checkbox is skipped after a plain text check.
     """
     from nb.core.todos import extract_todos
 
     dt = dt or date.today()
-    start, _ = week_bounds(dt)
     carried = []
-    for day, path in sorted(list_dailies(notebook, start, dt - timedelta(days=1))):
+    for day, path in sorted(list_dailies(notebook, None, dt - timedelta(days=1))):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if "[ ]" not in text and "[^]" not in text:
+            continue
         for todo in extract_todos(path):  # flat; children are listed too
             if not todo.completed:
                 carried.append(CarriedTodo(todo=todo, day=day, path=path))
