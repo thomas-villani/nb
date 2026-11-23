@@ -607,15 +607,32 @@ def query_todos(
         sql += " WHERE " + " AND ".join(conditions)
 
     rows = db.fetchall(sql, tuple(params))
-
-    todos = []
-    for row in rows:
-        todo = _row_to_todo(row)
-        todo.tags = _load_todo_tags(todo.id)
-        todo.sections = _load_todo_sections(todo.id)
-        todos.append(todo)
-
+    todos = [_row_to_todo(row) for row in rows]
+    _attach_tags_and_sections(todos)
     return todos
+
+
+def _attach_tags_and_sections(todos: list[Todo]) -> None:
+    """Load tags and path sections for TODOS in two queries (not two per todo)."""
+    if not todos:
+        return
+    db = get_db()
+    by_id = {t.id: t for t in todos}
+    ids = list(by_id)
+    for start in range(0, len(ids), 900):  # stay under SQLite's variable limit
+        chunk = ids[start : start + 900]
+        marks = ", ".join("?" for _ in chunk)
+        for row in db.fetchall(
+            f"SELECT todo_id, tag FROM todo_tags WHERE todo_id IN ({marks})",
+            tuple(chunk),
+        ):
+            by_id[row["todo_id"]].tags.append(row["tag"])
+        for row in db.fetchall(
+            f"SELECT todo_id, section FROM todo_sections WHERE todo_id IN ({marks})"
+            " ORDER BY todo_id, depth",
+            tuple(chunk),
+        ):
+            by_id[row["todo_id"]].sections.append(row["section"])
 
 
 def get_todo_children(parent_id: str) -> list[Todo]:
@@ -653,6 +670,7 @@ def get_sorted_todos(
     created_end: date | None = None,
     path_sections: list[str] | None = None,
     exclude_path_sections: list[str] | None = None,
+    source_path: Path | None = None,
 ) -> list[Todo]:
     """Get todos sorted by the default sorting order.
 
@@ -680,6 +698,7 @@ def get_sorted_todos(
         parent_only=True,
         path_sections=path_sections,
         exclude_path_sections=exclude_path_sections,
+        source_path=source_path,
     )
 
     today = date.today()

@@ -174,7 +174,7 @@ class TestDeleteCommand:
         path = indexed_note("projects", "indexed.md", "# Indexed\n- [ ] Todo")
 
         # Verify todo exists
-        result = cli_runner.invoke(cli, ["todo"])
+        result = cli_runner.invoke(cli, ["todo", "--all"])
         assert "Todo" in result.output
 
         # Delete the note
@@ -182,7 +182,7 @@ class TestDeleteCommand:
 
         # Re-index and verify todo is gone
         cli_runner.invoke(cli, ["index"])
-        result = cli_runner.invoke(cli, ["todo"])
+        result = cli_runner.invoke(cli, ["todo", "--all"])
         assert "Todo" not in result.output or "No todos" in result.output
 
 

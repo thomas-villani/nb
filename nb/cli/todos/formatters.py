@@ -51,7 +51,15 @@ def _get_todo_source_parts(t) -> dict[str, str]:
     """Extract source parts (notebook, note, section) from a todo.
 
     Returns a dict with keys: notebook, note, section (all may be empty strings).
+    Cached on the todo: a listing asks for it several times per row.
     """
+    cached = t.__dict__.get("_source_parts")
+    if cached is None:
+        cached = t.__dict__["_source_parts"] = _compute_source_parts(t)
+    return cached
+
+
+def _compute_source_parts(t) -> dict[str, str]:
     result = {"notebook": "", "note": "", "section": t.section or ""}
 
     if not t.source:
@@ -82,6 +90,12 @@ def _get_todo_source_parts(t) -> dict[str, str]:
     else:
         # Regular note - show notebook/[section/]filename
         config = get_config()
+        owner = config.notebook_for_path(t.source.path)
+        if owner is not None:
+            nb_config, rel = owner
+            result["notebook"] = nb_config.name
+            result["note"] = rel.with_suffix("").as_posix()
+            return result
         try:
             rel_path = t.source.path.relative_to(config.notes_root)
             if len(rel_path.parts) > 2:

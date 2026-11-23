@@ -326,7 +326,7 @@ def get_todo_id(cli_runner: CliRunner) -> Callable[[str], str | None]:
     """
 
     def _get_id(content_match: str) -> str | None:
-        result = cli_runner.invoke(cli, ["todo"])
+        result = cli_runner.invoke(cli, ["todo", "--all"])
         # Parse output to find todo ID
         # Format is: "o content  source  ...  id"
         for line in result.output.split("\n"):

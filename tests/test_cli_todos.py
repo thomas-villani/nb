@@ -50,7 +50,7 @@ class TestTodoDone:
         cli_runner.invoke(cli, ["index"])
 
         # Get the todo ID (need to show completed)
-        result = cli_runner.invoke(cli, ["todo", "-c"])
+        result = cli_runner.invoke(cli, ["todo", "--all", "-c"])
         # Find ID for completed todo
         for line in result.output.split("\n"):
             if "Already done" in line:
@@ -98,7 +98,7 @@ class TestTodoUndone:
         cli_runner.invoke(cli, ["index"])
 
         # Get the todo ID
-        result = cli_runner.invoke(cli, ["todo", "-c"])
+        result = cli_runner.invoke(cli, ["todo", "--all", "-c"])
         todo_id = None
         for line in result.output.split("\n"):
             if "Completed task" in line:
@@ -158,7 +158,7 @@ class TestTodoStart:
         cli_runner.invoke(cli, ["index"])
 
         # Get the todo ID
-        result = cli_runner.invoke(cli, ["todo"])
+        result = cli_runner.invoke(cli, ["todo", "--all"])
         todo_id = None
         for line in result.output.split("\n"):
             if "Already started" in line:
@@ -180,7 +180,7 @@ class TestTodoStart:
         path.write_text(content)
         cli_runner.invoke(cli, ["index"])
 
-        result = cli_runner.invoke(cli, ["todo", "-c"])
+        result = cli_runner.invoke(cli, ["todo", "--all", "-c"])
         todo_id = None
         for line in result.output.split("\n"):
             if "Done task" in line:
@@ -209,7 +209,7 @@ class TestTodoPause:
         cli_runner.invoke(cli, ["index"])
 
         # Get the todo ID
-        result = cli_runner.invoke(cli, ["todo"])
+        result = cli_runner.invoke(cli, ["todo", "--all"])
         todo_id = None
         for line in result.output.split("\n"):
             if "In progress task" in line:
@@ -254,7 +254,7 @@ class TestTodoShow:
         cli_runner.invoke(cli, ["index"])
 
         # Get the todo ID
-        result = cli_runner.invoke(cli, ["todo"])
+        result = cli_runner.invoke(cli, ["todo", "--all"])
         todo_id = None
         for line in result.output.split("\n"):
             if "Detailed task" in line:
@@ -326,7 +326,7 @@ class TestTodoFilters:
         path.write_text(content)
         cli_runner.invoke(cli, ["index"])
 
-        result = cli_runner.invoke(cli, ["todo", "-t", "work"])
+        result = cli_runner.invoke(cli, ["todo", "--all", "-t", "work"])
         assert result.exit_code == 0
         assert "Work task" in result.output
         assert "Personal task" not in result.output
@@ -338,7 +338,7 @@ class TestTodoFilters:
         path.write_text(content)
         cli_runner.invoke(cli, ["index"])
 
-        result = cli_runner.invoke(cli, ["todo", "-p", "1"])
+        result = cli_runner.invoke(cli, ["todo", "--all", "-p", "1"])
         assert result.exit_code == 0
         assert "High" in result.output
         # Low priority should not appear when filtering for priority 1
@@ -366,7 +366,7 @@ class TestTodoFilters:
         path.write_text(content)
         cli_runner.invoke(cli, ["index"])
 
-        result = cli_runner.invoke(cli, ["todo", "-xt", "waiting"])
+        result = cli_runner.invoke(cli, ["todo", "--all", "-xt", "waiting"])
         assert result.exit_code == 0
         assert "Active" in result.output
         assert "Waiting" not in result.output
@@ -378,7 +378,7 @@ class TestTodoFilters:
         path.write_text(content)
         cli_runner.invoke(cli, ["index"])
 
-        result = cli_runner.invoke(cli, ["todo", "-f"])
+        result = cli_runner.invoke(cli, ["todo", "--all", "-f"])
         assert result.exit_code == 0
         # Focus mode should hide "NO DUE DATE" section
 
@@ -390,11 +390,11 @@ class TestTodoFilters:
         cli_runner.invoke(cli, ["index"])
 
         # Without -c
-        result = cli_runner.invoke(cli, ["todo"])
+        result = cli_runner.invoke(cli, ["todo", "--all"])
         assert "Open task" in result.output
 
         # With -c
-        result = cli_runner.invoke(cli, ["todo", "-c"])
+        result = cli_runner.invoke(cli, ["todo", "--all", "-c"])
         assert "Completed task" in result.output
 
     def test_limit_and_offset(self, cli_runner: CliRunner, mock_cli_config: Config):
@@ -405,7 +405,7 @@ class TestTodoFilters:
         path.write_text(content)
         cli_runner.invoke(cli, ["index"])
 
-        result = cli_runner.invoke(cli, ["todo", "-l", "3"])
+        result = cli_runner.invoke(cli, ["todo", "--all", "-l", "3"])
         assert result.exit_code == 0
         assert "Showing" in result.output  # Shows pagination info
 

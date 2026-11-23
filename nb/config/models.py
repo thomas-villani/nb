@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -371,14 +372,23 @@ class Config:
         """
         if not path.is_absolute():
             path = self.notes_root / path
+        # String prefixes, not Path.relative_to: this runs per todo/file in listings
+        # and scans, and relative_to is slow on Windows. normcase keeps lengths, so
+        # offsets into the normalized string are valid for the original.
+        raw = str(path)
+        norm = os.path.normcase(raw)
         best: tuple[NotebookConfig, Path] | None = None
+        best_len = -1
         for nb in self.notebooks:
-            try:
-                rel = path.relative_to(self.notebook_root(nb))
-            except ValueError:
+            root = os.path.normcase(str(self.notebook_root(nb))).rstrip("\\/")
+            if norm == root:
+                rel = Path()
+            elif norm.startswith(root) and norm[len(root)] in "\\/":
+                rel = Path(raw[len(root) + 1 :])
+            else:
                 continue
-            if best is None or len(rel.parts) < len(best[1].parts):
-                best = (nb, rel)
+            if len(root) > best_len:  # innermost notebook wins
+                best, best_len = (nb, rel), len(root)
         return best
 
     def effective_default_notebook(self) -> str | None:

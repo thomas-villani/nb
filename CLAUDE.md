@@ -25,9 +25,10 @@ uv sync --dev        # Include dev tools (pytest, ruff, black, mypy)
 
 > **In progress:** `nb` is being simplified (branch `simplify`); see `docs/simplification.md`
 > for the target design and the staged plan. Stages 1 (cuts, FTS-only search, lazy CLI
-> loading), 2 (notebook model: `.nb.toml`, `nb init/add/remove`, context resolution) and
-> 3 (flat per-notebook dailies, `nb week`, carry-over) are done; later stages change todos,
-> `nb open`, recording and MCP.
+> loading), 2 (notebook model: `.nb.toml`, `nb init/add/remove`, context resolution),
+> 3 (flat per-notebook dailies, `nb week`, carry-over) and most of 4 (scoped `nb todo`,
+> context-aware `todo add`, no `todo_exclude`) are done; triage, `nb open`, recording and MCP
+> are next.
 
 ## Architecture
 
@@ -270,10 +271,20 @@ nb week [-1] [-n nb] [--all]       # this (or an earlier) week's dailies, oldest
 `nb init` refuses inside an existing notebook (no nesting) and in `notes_root`; re-running it is
 a no-op; in a directory with an unregistered `.nb.toml` it re-registers it.
 
-### Section config (`SectionConfig`) - until stage 4
+### Todo scoping (`nb/core/todo_scope.py`)
 
-`notebooks[].sections[].todo_exclude` and notebook-level `todo_exclude` still filter `nb todo`;
-stage 4 replaces them with directory scoping.
+There is no `todo_exclude` (old config keys are ignored): what `nb todo` shows follows the
+context. `plan_groups` gives **General** (the general list, `notes_root/todo.md`, source type
+`inbox`) first, always; then the current section, with the notebook's other sections collapsed
+to counts (`-e` expands); at a notebook's root, the whole notebook. Outside any notebook it shows
+the default notebook plus per-notebook counts; `--all` gives each notebook a group. A todo's
+section is its first directory below the notebook (`todo_section`), and `daily/` is not a
+section. `--note`, several `-n`, `-S` and `-xs` give the old flat listing (`_list_todos`).
+
+`nb todo add` (`add_target`): `-g` -> General; `--today` -> the context's daily; inside a
+notebook (cwd or `-n nb/section`) -> that directory's todo file (`todo_file_for`: an existing
+`todo.md`/`TODO.md`, else a new `todo.md`); outside any notebook -> General. In the `daily`
+notebook, adds go to today's daily.
 
 ## Audio Recording (`nb record`)
 

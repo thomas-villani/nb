@@ -1,293 +1,285 @@
-"""Todo list display function."""
+"""`nb todo` listing: due-date buckets, optionally nested in scope groups."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, timedelta
+from typing import Any
 
 from nb.cli.utils import console, copy_to_clipboard
 from nb.index.todos_repo import get_sorted_todos, query_todos
+from nb.models import Todo
 from nb.utils.dates import get_week_range
 
 from .formatters import _calculate_column_widths, _print_todo, format_todo_as_checkbox
 
+BUCKETS = (
+    "OVERDUE",
+    "IN PROGRESS",
+    "DUE TODAY",
+    "DUE TOMORROW",
+    "DUE THIS WEEK",
+    "DUE NEXT WEEK",
+    "DUE LATER",
+    "NO DUE DATE",
+)
+_EARLY = BUCKETS[:5]  # what focus mode looks at before hiding next week
 
-def _list_todos(
-    created_today: bool = False,
-    created_week: bool = False,
-    due_today: bool = False,
-    due_week: bool = False,
-    overdue: bool = False,
-    priority: int | None = None,
-    tag: str | None = None,
-    exclude_tags: list[str] | None = None,
-    notebooks: list[str] | None = None,
-    notes: list[str] | None = None,
-    sections: list[str] | None = None,
-    exclude_notebooks: list[str] | None = None,
-    path_sections: list[str] | None = None,
-    exclude_path_sections: list[str] | None = None,
-    hide_later: bool = False,
-    hide_no_date: bool = False,
-    focus: bool = False,
-    sort_by: str = "source",
-    include_completed: bool = False,
-    limit: int | None = None,
-    offset: int = 0,
-    expand: bool = False,
-    copy: bool = False,
-) -> None:
-    """List todos with optional filters."""
-    # Determine completion filter
-    completed = None if include_completed else False
 
-    # Calculate date ranges for filters
+@dataclass
+class TodoFilters:
+    """The filter flags of `nb todo`, shared by the flat and scoped listings."""
+
+    created_today: bool = False
+    created_week: bool = False
+    due_today: bool = False
+    due_week: bool = False
+    overdue: bool = False
+    priority: int | None = None
+    tag: str | None = None
+    exclude_tags: list[str] | None = None
+    notebooks: list[str] | None = None
+    notes: list[str] | None = None
+    sections: list[str] | None = None  # markdown heading filters (note::heading)
+    exclude_notebooks: list[str] | None = None
+    path_sections: list[str] | None = None
+    exclude_path_sections: list[str] | None = None
+    hide_later: bool = False
+    hide_no_date: bool = False
+    focus: bool = False
+    sort_by: str = "source"
+    include_completed: bool = False
+
+
+def fetch_todos(f: TodoFilters, **overrides) -> list[Todo]:
+    """Query todos matching F (OVERRIDES replace individual query arguments)."""
     today_date = date.today()
-    tomorrow_date = today_date + timedelta(days=1)
     week_start, week_end = get_week_range()
+    due_start = due_end = created_start = created_end = None
+    if f.created_today:
+        created_start = created_end = today_date
+    elif f.created_week:
+        created_start, created_end = week_start, week_end
+    if f.due_today:
+        due_start = due_end = today_date
+    elif f.due_week:
+        due_start, due_end = week_start, week_end
 
-    # Build query parameters based on filters
-    due_start: date | None = None
-    due_end: date | None = None
-    created_start: date | None = None
-    created_end: date | None = None
-
-    if created_today:
-        created_start = today_date
-        created_end = today_date
-    elif created_week:
-        created_start = week_start
-        created_end = week_end
-
-    if due_today:
-        due_start = today_date
-        due_end = today_date
-    elif due_week:
-        due_start = week_start
-        due_end = week_end
-
-    if overdue:
-        todos = query_todos(
-            completed=completed,
-            overdue=True,
-            priority=priority,
-            tag=tag,
-            exclude_tags=exclude_tags,
-            notebooks=notebooks,
-            notes=notes,
-            sections=sections,
-            exclude_notebooks=exclude_notebooks,
-            created_start=created_start,
-            created_end=created_end,
-            path_sections=path_sections,
-            exclude_path_sections=exclude_path_sections,
-        )
-    else:
-        todos = get_sorted_todos(
-            completed=completed,
-            priority=priority,
-            tag=tag,
-            exclude_tags=exclude_tags,
-            notebooks=notebooks,
-            notes=notes,
-            sections=sections,
-            exclude_notebooks=exclude_notebooks,
-            due_start=due_start,
-            due_end=due_end,
-            created_start=created_start,
-            created_end=created_end,
-            path_sections=path_sections,
-            exclude_path_sections=exclude_path_sections,
-        )
-
-    if not todos:
-        console.print("[dim]No todos found.[/dim]")
-        return
-
-    # Calculate next week range
-    next_week_end = week_end + timedelta(days=7)
-
-    # Group todos for display
-    groups: dict[str, list] = {
-        "OVERDUE": [],
-        "IN PROGRESS": [],
-        "DUE TODAY": [],
-        "DUE TOMORROW": [],
-        "DUE THIS WEEK": [],
-        "DUE NEXT WEEK": [],
-        "DUE LATER": [],
-        "NO DUE DATE": [],
+    kwargs: dict[str, Any] = {
+        "completed": None if f.include_completed else False,
+        "priority": f.priority,
+        "tag": f.tag,
+        "exclude_tags": f.exclude_tags,
+        "notebooks": f.notebooks,
+        "notes": f.notes,
+        "sections": f.sections,
+        "exclude_notebooks": f.exclude_notebooks,
+        "created_start": created_start,
+        "created_end": created_end,
+        "path_sections": f.path_sections,
+        "exclude_path_sections": f.exclude_path_sections,
     }
+    kwargs.update(overrides)
+    if f.overdue:
+        return query_todos(overdue=True, **kwargs)
+    return get_sorted_todos(due_start=due_start, due_end=due_end, **kwargs)
 
-    for t in todos:
-        # In-progress todos get their own group regardless of due date
-        if t.in_progress:
-            groups["IN PROGRESS"].append(t)
-        elif t.due_date is None:
-            groups["NO DUE DATE"].append(t)
-        else:
-            # Use due_date_only for date comparisons (due_date may be datetime)
-            due = t.due_date_only
-            assert due is not None  # guaranteed since t.due_date is not None
-            if due < today_date:
-                groups["OVERDUE"].append(t)
-            elif due == today_date:
-                groups["DUE TODAY"].append(t)
-            elif due == tomorrow_date:
-                groups["DUE TOMORROW"].append(t)
-            elif due <= week_end:
-                groups["DUE THIS WEEK"].append(t)
-            elif due <= next_week_end:
-                groups["DUE NEXT WEEK"].append(t)
-            else:
-                groups["DUE LATER"].append(t)
 
-    # Apply hide filters
-    if hide_later:
-        groups["DUE LATER"] = []
-    if hide_no_date:
-        groups["NO DUE DATE"] = []
+def _bucket_of(t: Todo, today: date, week_end: date) -> str:
+    if t.in_progress:
+        return "IN PROGRESS"
+    due = t.due_date_only
+    if due is None:
+        return "NO DUE DATE"
+    if due < today:
+        return "OVERDUE"
+    if due == today:
+        return "DUE TODAY"
+    if due == today + timedelta(days=1):
+        return "DUE TOMORROW"
+    if due <= week_end:
+        return "DUE THIS WEEK"
+    if due <= week_end + timedelta(days=7):
+        return "DUE NEXT WEEK"
+    return "DUE LATER"
 
-    # In focus mode, hide "DUE NEXT WEEK" if there are items in earlier groups
-    if focus:
-        earlier_groups = [
-            "OVERDUE",
-            "IN PROGRESS",
-            "DUE TODAY",
-            "DUE TOMORROW",
-            "DUE THIS WEEK",
-        ]
-        has_earlier_items = any(groups[g] for g in earlier_groups)
-        if has_earlier_items:
-            groups["DUE NEXT WEEK"] = []
 
-    # Sort todos within each group
-    # Default sort order: due-date -> created-date -> priority -> file/section -> line #
-    def get_sort_key(todo):
+def _sort_key(sort_by: str):
+    def key(todo: Todo):
         if sort_by == "tag":
             return (
                 todo.tags[0].lower() if todo.tags else "zzz",
                 todo.content.lower(),
                 todo.line_number,
             )
-        elif sort_by == "priority":
-            # Priority 1 is highest, None is lowest
+        if sort_by == "priority":
             prio = todo.priority.value if todo.priority else 999
             return (prio, todo.content.lower(), todo.line_number)
-        elif sort_by == "created":
+        if sort_by == "created":
             return (
                 todo.created_date or date.min,
                 todo.content.lower(),
                 todo.line_number,
             )
-        else:  # default: due-date -> created-date -> priority -> file/section -> line #
-            due = todo.due_date_only if todo.due_date else date.max
-            created = todo.created_date or date.min
-            prio = todo.priority.value if todo.priority else 999
-            source = str(todo.source.path) if todo.source else ""
-            return (due, created, prio, source, todo.line_number)
+        # default: due date -> created date -> priority -> file -> line
+        due = todo.due_date_only if todo.due_date else date.max
+        prio = todo.priority.value if todo.priority else 999
+        source = str(todo.source.path) if todo.source else ""
+        return (due, todo.created_date or date.min, prio, source, todo.line_number)
 
-    for group_todos in groups.values():
-        group_todos.sort(key=get_sort_key)
+    return key
 
-    # Apply offset and limit AFTER grouping and sorting
-    # This ensures the user sees the first N todos in display order
-    if limit is not None or offset > 0:
-        # Flatten groups in display order
-        group_order = [
-            "OVERDUE",
-            "IN PROGRESS",
-            "DUE TODAY",
-            "DUE TOMORROW",
-            "DUE THIS WEEK",
-            "DUE NEXT WEEK",
-            "DUE LATER",
-            "NO DUE DATE",
-        ]
-        all_todos_ordered = []
-        for group_name in group_order:
-            all_todos_ordered.extend(groups[group_name])
 
-        total_count = len(all_todos_ordered)
+def bucketize(todos: list[Todo], f: TodoFilters) -> dict[str, list[Todo]]:
+    """Group TODOS into due-date buckets (display order), applying hide/focus."""
+    today = date.today()
+    _, week_end = get_week_range()
+    groups: dict[str, list[Todo]] = {name: [] for name in BUCKETS}
+    for t in todos:
+        groups[_bucket_of(t, today, week_end)].append(t)
+    if f.hide_later:
+        groups["DUE LATER"] = []
+    if f.hide_no_date:
+        groups["NO DUE DATE"] = []
+    if f.focus and any(groups[g] for g in _EARLY):
+        groups["DUE NEXT WEEK"] = []
+    key = _sort_key(f.sort_by)
+    for items in groups.values():
+        items.sort(key=key)
+    return groups
 
-        # Apply offset and limit
-        if offset > 0:
-            all_todos_ordered = all_todos_ordered[offset:]
-        if limit is not None:
-            all_todos_ordered = all_todos_ordered[:limit]
 
-        if not all_todos_ordered:
-            console.print(
-                f"[dim]No todos in range (offset {offset}, total {total_count}).[/dim]"
-            )
-            return
+def _flatten(buckets: dict[str, list[Todo]]) -> list[Todo]:
+    return [t for name in BUCKETS for t in buckets[name]]
 
-        # Show pagination info
-        end_idx = min(offset + len(all_todos_ordered), total_count)
-        console.print(
-            f"[dim]Showing {offset + 1}-{end_idx} of {total_count} todos[/dim]"
-        )
 
-        # Rebuild groups from the sliced list
-        groups = {name: [] for name in group_order}
-        for t in all_todos_ordered:
-            if t.in_progress:
-                groups["IN PROGRESS"].append(t)
-            elif t.due_date is None:
-                groups["NO DUE DATE"].append(t)
-            else:
-                due = t.due_date_only
-                if due < today_date:
-                    groups["OVERDUE"].append(t)
-                elif due == today_date:
-                    groups["DUE TODAY"].append(t)
-                elif due == tomorrow_date:
-                    groups["DUE TOMORROW"].append(t)
-                elif due <= week_end:
-                    groups["DUE THIS WEEK"].append(t)
-                elif due <= next_week_end:
-                    groups["DUE NEXT WEEK"].append(t)
-                else:
-                    groups["DUE LATER"].append(t)
+def _print_buckets(buckets: dict[str, list[Todo]], widths) -> None:
+    for name in BUCKETS:
+        if buckets[name]:
+            console.print(f"\n[bold yellow]{name}[/bold yellow]")
+            for t in buckets[name]:
+                _print_todo(t, indent=0, widths=widths)
 
-    # Collect all visible todos for column width calculation
-    all_visible_todos = []
-    for group_todos in groups.values():
-        all_visible_todos.extend(group_todos)
 
-    if not all_visible_todos:
+def _paginate(
+    blocks: list[dict[str, list[Todo]]], limit: int | None, offset: int
+) -> tuple[list[dict[str, list[Todo]]], str | None]:
+    """Apply OFFSET/LIMIT across BLOCKS in display order.
+
+    Returns the sliced blocks (one per input block, possibly empty) and a status
+    line, which is None when no slicing was asked for.
+    """
+    if limit is None and offset <= 0:
+        return blocks, None
+    ordered = [
+        (i, name, t) for i, b in enumerate(blocks) for name in BUCKETS for t in b[name]
+    ]
+    total = len(ordered)
+    window = ordered[offset:]
+    if limit is not None:
+        window = window[:limit]
+    out: list[dict[str, list[Todo]]] = [{n: [] for n in BUCKETS} for _ in blocks]
+    if not window:
+        return out, f"[dim]No todos in range (offset {offset}, total {total}).[/dim]"
+    for i, name, t in window:
+        out[i][name].append(t)
+    end = offset + len(window)
+    return out, f"[dim]Showing {offset + 1}-{end} of {total} todos[/dim]"
+
+
+def _copy(sections: list[tuple[str | None, dict[str, list[Todo]]]]) -> None:
+    lines: list[str] = []
+    count = 0
+    for title, buckets in sections:
+        if title:
+            lines.append(f"# {title}")
+        for name in BUCKETS:
+            if buckets[name]:
+                lines.append(f"## {name}")
+                lines.extend(format_todo_as_checkbox(t) for t in buckets[name])
+                count += len(buckets[name])
+                lines.append("")
+    if copy_to_clipboard("\n".join(lines).strip()):
+        console.print(f"\n[dim]Copied {count} todos to clipboard.[/dim]")
+
+
+def _list_todos(
+    f: TodoFilters,
+    limit: int | None = None,
+    offset: int = 0,
+    wide: bool = False,
+    copy: bool = False,
+) -> None:
+    """Flat listing: due-date buckets over everything F matches (no scope groups)."""
+    todos = fetch_todos(f)
+    if not todos:
         console.print("[dim]No todos found.[/dim]")
         return
-
-    # Calculate column widths for alignment
-    # Hide notebook in source column when filtering to a single notebook
-    hide_notebook = notebooks is not None and len(notebooks) == 1
-    widths = _calculate_column_widths(
-        all_visible_todos, hide_notebook=hide_notebook, expand=expand
-    )
-
-    # Display
-    for group_name, group_todos in groups.items():
-        if not group_todos:
-            continue
-
-        console.print(f"\n[bold yellow]{group_name}[/bold yellow]")
-
-        for t in group_todos:
-            _print_todo(t, indent=0, widths=widths)
-
-    # Copy to clipboard if requested
+    blocks, status = _paginate([bucketize(todos, f)], limit, offset)
+    if status:
+        console.print(status)
+    buckets = blocks[0]
+    visible = _flatten(buckets)
+    if not visible:
+        if not status:
+            console.print("[dim]No todos found.[/dim]")
+        return
+    hide_notebook = f.notebooks is not None and len(f.notebooks) == 1
+    widths = _calculate_column_widths(visible, hide_notebook=hide_notebook, expand=wide)
+    _print_buckets(buckets, widths)
     if copy:
-        lines = []
-        for group_name, group_todos in groups.items():
-            if not group_todos:
-                continue
-            lines.append(f"## {group_name}")
-            for t in group_todos:
-                lines.append(format_todo_as_checkbox(t))
-            lines.append("")  # Blank line between groups
+        _copy([(None, buckets)])
 
-        clipboard_text = "\n".join(lines).strip()
-        if copy_to_clipboard(clipboard_text):
-            console.print(
-                f"\n[dim]Copied {len(all_visible_todos)} todos to clipboard.[/dim]"
-            )
+
+def _list_scoped(
+    f: TodoFilters,
+    ctx,
+    all_notebooks: bool = False,
+    expand: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
+    wide: bool = False,
+    copy: bool = False,
+) -> None:
+    """Scoped listing: General, then the context's groups (see nb.core.todo_scope)."""
+    from nb.core.todo_scope import plan_groups
+
+    if all_notebooks or ctx is None or ctx.source == "default":
+        todos = fetch_todos(f)  # every notebook: the groups (or the counts) need it
+    else:
+        from nb.core.todos import get_inbox_path
+
+        todos = fetch_todos(f, notebooks=[ctx.notebook]) + fetch_todos(
+            f, notebooks=None, source_path=get_inbox_path()
+        )
+
+    groups, others = plan_groups(todos, ctx, all_notebooks=all_notebooks, expand=expand)
+
+    shown = [g for g in groups if not g.collapsed and (g.todos or g.kind != "section")]
+    collapsed = [g for g in groups if g.collapsed and g.todos]
+    blocks, status = _paginate([bucketize(g.todos, f) for g in shown], limit, offset)
+    if status:
+        console.print(status)
+
+    visible = [t for b in blocks for t in _flatten(b)]
+    widths = _calculate_column_widths(visible or todos, hide_notebook=True, expand=wide)
+
+    for g, buckets in zip(shown, blocks, strict=True):
+        n = len(_flatten(buckets))
+        if n == 0 and status:
+            continue  # outside the requested page
+        console.print(f"\n[bold cyan]━━ {g.title}[/bold cyan] [dim]({n})[/dim]")
+        if n == 0:
+            console.print("[dim]   nothing open[/dim]")
+            continue
+        _print_buckets(buckets, widths)
+
+    if collapsed:
+        parts = " · ".join(f"{g.title} {len(g.todos)}" for g in collapsed)
+        console.print(f"\n[dim]Also here: {parts}  (-e to expand)[/dim]")
+    if others:
+        parts = " · ".join(f"{name} {count}" for name, count in others.items())
+        console.print(f"[dim]Other notebooks: {parts}  (-n NAME or --all)[/dim]")
+
+    if copy:
+        _copy([(g.title, b) for g, b in zip(shown, blocks, strict=True)])
