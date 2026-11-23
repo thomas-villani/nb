@@ -446,6 +446,26 @@ Carried into later stages:
 - `nb open NEW` creates the note in the current notebook and section (it used to refuse
   outside notes_root).
 
+## Stage 6 notes (done 2026-11-23)
+
+- **One routing rule** for `nb record start`, `nb record transcribe`, `nb record recover` and
+  `nb transcribe`: `-n notebook[/section]`, else the working directory's notebook and section,
+  else a prompt (Enter = default notebook). `nb record start` asks after the recording stops
+  (and prints where the transcript will go when it starts); the others ask before uploading, so
+  nothing waits on you mid-way. Without a terminal the default notebook is used.
+- The note lands in the section folder when there is one, named `<recording id>.md`. Audio and
+  JSON stay in `.nb/recordings/`.
+- `nb transcribe`: any format Deepgram reads, including video (MP4, WebM); dated by the file's
+  mtime instead of today; `--summarize` (default on, like `nb record`); a second run writes
+  `-2` instead of overwriting. `nb record transcribe` gained `--summarize` too.
+- `nb record recover` (listing) finds notes in every notebook via the index, including ones
+  outside notes_root (it used to `rglob` notes_root only), and the "saved" messages no longer
+  crash for notebooks outside notes_root.
+- `nb clip -n notebook[/section]` fuzzy-matches the notebook and writes into the section folder;
+  without `-n` it still appends to the context notebook's daily.
+- There is no tray entry point for recording, so "started from the tray" is covered by the
+  prompt.
+
 ## Resolved
 
 - `nb todo add` inside a project goes to the project; the general list is for context-free adds

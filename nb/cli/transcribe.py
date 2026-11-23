@@ -24,13 +24,19 @@ console = Console()
 @click.option(
     "--notebook",
     "-n",
-    help="Notebook to save transcript to (default: daily)",
+    help="Notebook[/section] for the transcript (default: the current directory's, else asked)",
     shell_complete=complete_notebook,
 )
 @click.option("--speakers", "-s", help="Speaker names (e.g., '0:Alice,1:Bob')")
 @click.option("--attendees", "-a", help="Attendee list (e.g., 'Alice,Bob,Charlie')")
 @click.option(
     "--copy", "copy_file", is_flag=True, help="Copy audio file to .nb/recordings/"
+)
+@click.option(
+    "--summarize/--no-summarize",
+    default=True,
+    show_default=True,
+    help="Generate meeting notes from the transcript using the LLM",
 )
 def transcribe_cmd(
     audio_file: Path,
@@ -39,16 +45,20 @@ def transcribe_cmd(
     speakers: str | None,
     attendees: str | None,
     copy_file: bool,
+    summarize: bool,
 ) -> None:
-    """Transcribe an audio file using Deepgram.
+    """Transcribe an audio or video file using Deepgram.
 
-    AUDIO_FILE is the path to an audio file (WAV, MP3, M4A, FLAC, OGG, etc.).
+    AUDIO_FILE can be any format Deepgram reads: WAV, MP3, M4A, FLAC, OGG, and
+    video such as MP4 or WebM (no ffmpeg needed). The note goes to -n, else the
+    notebook (and section) you're in, else you're asked. It is named
+    <date>_<name>.md, dated by the file's modification time.
 
     \b
     Examples:
-      nb transcribe ~/Downloads/meeting.wav
-      nb transcribe meeting.mp3 --name client-call
-      nb transcribe recording.wav -n work --speakers "0:Me,1:Client"
+      nb transcribe ~/Downloads/meeting.mp3
+      nb transcribe meeting.mp4 --name client-call
+      nb transcribe recording.wav -n work/clients --speakers "0:Me,1:Client"
       nb transcribe meeting.wav --copy   # Also copy to .nb/recordings/
 
     \b
@@ -56,47 +66,40 @@ def transcribe_cmd(
       - uv sync --extra recorder
       - DEEPGRAM_API_KEY environment variable
     """
-    from nb.recorder.formatter import (
-        parse_attendees,
-        parse_speaker_names,
-        to_json,
-        to_markdown,
+    from nb.cli.record import (
+        _target_or_ask,
+        _write_transcript_note,
+        resolve_transcript_target,
     )
+    from nb.recorder.formatter import parse_attendees, parse_speaker_names, to_json
     from nb.recorder.transcriber import TranscriptResult, get_api_key, transcribe
 
-    # Check API key
     if not get_api_key():
         console.print("[red]Deepgram API key not found.[/red]")
         console.print("[dim]Set DEEPGRAM_API_KEY environment variable.[/dim]")
         raise SystemExit(1)
 
     audio_file = Path(audio_file).resolve()
-    if not audio_file.exists():
-        console.print(f"[red]File not found: {audio_file}[/red]")
-        raise SystemExit(1)
-
     config = get_config()
 
-    # Determine recording name
-    if name:
-        recording_name = name
-    else:
-        # Use filename without extension
-        recording_name = audio_file.stem
+    # Ask (if needed) before the upload, so nothing waits on you afterwards
+    target = _target_or_ask(resolve_transcript_target(notebook))
 
-    # Add date prefix if not present
-    date_str = datetime.now().strftime("%Y-%m-%d")
-    if not recording_name.startswith("20"):  # Simple check for date prefix
-        recording_id = f"{date_str}_{recording_name}"
+    # Dated by when the file was made, not when it is transcribed
+    recorded_at = datetime.fromtimestamp(audio_file.stat().st_mtime)
+    recording_name = name or audio_file.stem
+    if recording_name[:4].isdigit() and recording_name[4:5] == "-":
+        recording_id = recording_name  # already dated
     else:
-        recording_id = recording_name
+        recording_id = f"{recorded_at:%Y-%m-%d}_{recording_name}"
+    recording_id = _unused_id(recording_id, target)
 
     console.print(f"[bold]Transcribing:[/bold] {audio_file.name}")
+    console.print(f"[dim]Transcript: {target.label}[/dim]")
 
-    # Optionally copy to recordings directory
+    recordings_dir = config.nb_dir / "recordings"
+    recordings_dir.mkdir(parents=True, exist_ok=True)
     if copy_file:
-        recordings_dir = config.nb_dir / "recordings"
-        recordings_dir.mkdir(parents=True, exist_ok=True)
         dest_path = recordings_dir / f"{recording_id}{audio_file.suffix}"
         if dest_path.exists():
             console.print(
@@ -107,68 +110,52 @@ def transcribe_cmd(
 
             shutil.copy2(audio_file, dest_path)
             console.print(f"[dim]Copied to: {dest_path.name}[/dim]")
-        json_output_path = dest_path.with_suffix(".json")
-    else:
-        json_output_path = config.nb_dir / "recordings" / f"{recording_id}.json"
-        json_output_path.parent.mkdir(parents=True, exist_ok=True)
+    json_output_path = recordings_dir / f"{recording_id}.json"
 
     console.print("[cyan]Uploading to Deepgram...[/cyan]")
-
     try:
-        result: TranscriptResult = transcribe(audio_file)
+        result: TranscriptResult = transcribe(
+            audio_file, timeout=config.recorder.transcribe_timeout
+        )
     except Exception as e:
         console.print(f"[red]Transcription failed: {e}[/red]")
         raise SystemExit(1) from e
 
     console.print("[cyan]Processing transcript...[/cyan]")
-
-    # Parse speaker names and attendees
     speaker_names = parse_speaker_names(speakers)
-    attendee_list = parse_attendees(attendees)
-
-    # Save JSON
     to_json(
         result,
         json_output_path,
         source_file=audio_file.name,
+        recorded_at=recorded_at,
         speaker_names=speaker_names,
-        attendees=attendee_list,
+        attendees=parse_attendees(attendees),
     )
     console.print(f"[green]JSON saved:[/green] {json_output_path.name}")
 
-    # Save Markdown to notebook
-    if notebook is None:
-        from nb.core.notebooks import get_default_transcript_notebook
-
-        notebook = get_default_transcript_notebook()
-
-    # Generate title from name
-    title_name = recording_name.replace("-", " ").replace("_", " ").title()
-    title = f"Meeting: {title_name}"
-
-    # The notebook root, named by the recording ID (which starts with the date)
-    nb_path = config.notebook_dir(notebook)
-    nb_path.mkdir(parents=True, exist_ok=True)
-    md_path = nb_path / f"{recording_id}.md"
-
-    # Write markdown
-    to_markdown(
+    _write_transcript_note(
         result,
-        md_path,
-        title=title,
+        recording_id=recording_id,
+        recorded_at=recorded_at,
+        target=target,
         speaker_names=speaker_names,
-        tags=["meeting", "transcript"],
-    )
-    console.print(
-        f"[green]Transcript saved:[/green] {md_path.relative_to(config.notes_root)}"
+        summarize=summarize,
     )
 
-    # Summary
     console.print()
     console.print("[bold]Transcription complete[/bold]")
     console.print(f"  Duration: {_format_duration(result.duration)}")
     console.print(f"  Speakers: {len(result.speaker_ids)}")
     console.print(f"  Utterances: {len(result.utterances)}")
+
+
+def _unused_id(recording_id: str, target) -> str:
+    """RECORDING_ID, or with -2, -3, ... when that note already exists (a second
+    transcription of the same file never overwrites the first note)."""
+    candidate, n = recording_id, 2
+    while target.note_path(candidate).exists():
+        candidate, n = f"{recording_id}-{n}", n + 1
+    return candidate
 
 
 def _format_duration(seconds: float) -> str:

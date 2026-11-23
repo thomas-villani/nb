@@ -9,6 +9,7 @@ from __future__ import annotations
 import signal
 import sys
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -81,7 +82,7 @@ def record_group() -> None:
 @click.option(
     "--notebook",
     "-n",
-    help="Notebook to save transcript to (default: daily)",
+    help="Notebook[/section] for the transcript (default: the current directory's, else asked when it stops)",
     shell_complete=complete_notebook,
 )
 @click.option(
@@ -201,6 +202,9 @@ def record_start(
     if not delete_audio and config.recorder.auto_delete_audio:
         delete_audio = True
 
+    # Where the transcript goes; with no -n and no notebook here, ask at the end
+    target = None if audio_only else resolve_transcript_target(notebook)
+
     # Determine recordings directory
     recordings_dir = config.nb_dir / "recordings"
     recordings_dir.mkdir(parents=True, exist_ok=True)
@@ -274,6 +278,9 @@ def record_start(
                 "[dim](other participants will be missing)[/dim]"
             )
     console.print(f"    Output: {output_path.name}")
+    if not audio_only:
+        where = target.label if target else "you'll be asked when it stops"
+        console.print(f"    Transcript: {where}")
     if timeout_seconds:
         console.print(f"    Auto-stop: {duration} min")
     console.print()
@@ -308,7 +315,7 @@ def record_start(
         if not audio_only:
             _transcribe_recording(
                 result_path,
-                notebook=notebook,
+                target=target,
                 delete_audio=delete_audio,
                 dictation=dictate,
                 user_notes=user_notes,
@@ -340,7 +347,7 @@ def record_stop() -> None:
 @click.option(
     "--notebook",
     "-n",
-    help="Notebook to save transcript to",
+    help="Notebook[/section] for the transcript (default: the current directory's, else asked)",
     shell_complete=complete_notebook,
 )
 @click.option("--speakers", "-s", help="Speaker names (e.g., '0:Alice,1:Bob')")
@@ -353,6 +360,12 @@ def record_stop() -> None:
     is_flag=True,
     help="Delete WAV file after successful transcription",
 )
+@click.option(
+    "--summarize/--no-summarize",
+    default=True,
+    show_default=True,
+    help="Generate meeting notes from transcript using LLM",
+)
 def record_transcribe(
     recording_id: str | None,
     notebook: str | None,
@@ -360,6 +373,7 @@ def record_transcribe(
     attendees: str | None,
     transcribe_all: bool,
     delete_audio: bool,
+    summarize: bool,
 ) -> None:
     """Transcribe a recording using Deepgram.
 
@@ -396,14 +410,16 @@ def record_transcribe(
             return
 
         console.print(f"[bold]Transcribing {len(pending)} recording(s)...[/bold]")
+        target = _target_or_ask(resolve_transcript_target(notebook))
         for wav_path in pending:
             console.print(f"\n[cyan]{wav_path.stem}[/cyan]")
             _transcribe_recording(
                 wav_path,
-                notebook=notebook,
+                target=target,
                 speakers=speakers,
                 attendees=attendees,
                 delete_audio=delete_audio,
+                summarize=summarize,
             )
         return
 
@@ -445,10 +461,11 @@ def record_transcribe(
 
     _transcribe_recording(
         wav_path,
-        notebook=notebook,
+        target=resolve_transcript_target(notebook),
         speakers=speakers,
         attendees=attendees,
         delete_audio=delete_audio,
+        summarize=summarize,
     )
 
 
@@ -457,7 +474,7 @@ def record_transcribe(
 @click.option(
     "--notebook",
     "-n",
-    help="Notebook to save the note to (default: daily)",
+    help="Notebook[/section] for the note (default: the current directory's, else asked)",
     shell_complete=complete_notebook,
 )
 @click.option(
@@ -509,12 +526,11 @@ def record_recover(
     if not _check_recorder_available():
         raise SystemExit(1)
 
-    from nb.core.notebooks import get_default_transcript_notebook
+    from nb.cli.utils import get_display_path
     from nb.recorder.formatter import from_json, parse_speaker_names
 
     config = get_config()
     recordings_dir = config.nb_dir / "recordings"
-    target_notebook = notebook or get_default_transcript_notebook()
 
     # No ID: list transcripts that have no note anywhere under notes_root.
     # We match by note filename (<recording_id>.md) rather than checking a
@@ -526,7 +542,7 @@ def record_recover(
             console.print("[dim]No transcripts found.[/dim]")
             return
 
-        existing_notes = {p.stem for p in config.notes_root.rglob("*.md")}
+        existing_notes = _indexed_note_stems()
         orphans = [jp.stem for jp in jsons if jp.stem not in existing_notes]
 
         if not orphans:
@@ -568,12 +584,11 @@ def record_recover(
     # Speaker names: CLI override wins, otherwise reuse the labels saved in the JSON
     speaker_names = parse_speaker_names(speakers) or loaded.speaker_names
 
-    md_path = _resolve_note_path(
-        target_notebook, loaded.result.recording_id, loaded.recorded_at
-    )
+    target = _target_or_ask(resolve_transcript_target(notebook))
+    md_path = target.note_path(loaded.result.recording_id)
     if md_path.exists() and not force:
         console.print(
-            f"[yellow]Note already exists:[/yellow] {md_path.relative_to(config.notes_root)}"
+            f"[yellow]Note already exists:[/yellow] {get_display_path(md_path)}"
         )
         console.print("[dim]Use --force to overwrite.[/dim]")
         raise SystemExit(1)
@@ -583,7 +598,7 @@ def record_recover(
         loaded.result,
         recording_id=loaded.result.recording_id,
         recorded_at=loaded.recorded_at,
-        notebook=target_notebook,
+        target=target,
         speaker_names=speaker_names,
         dictation=dictation,
         summarize=summarize,
@@ -1146,6 +1161,17 @@ def _format_duration(seconds: float) -> str:
     return f"{minutes}:{secs:02d}"
 
 
+def _indexed_note_stems() -> set[str]:
+    """File stems of every indexed note (refreshed first), in every notebook,
+    including ones outside notes_root."""
+    from nb.index.db import get_db
+    from nb.index.scanner import index_all_notes
+
+    index_all_notes()
+    rows = get_db().fetchall("SELECT path FROM notes")
+    return {Path(r["path"]).stem for r in rows}
+
+
 def _get_pending_recordings(recordings_dir: Path) -> list[Path]:
     """Get recordings that haven't been transcribed yet."""
     if not recordings_dir.exists():
@@ -1191,17 +1217,85 @@ def _transcript_title(recording_id: str, dictation: bool) -> str:
     return "Voice Note" if dictation else f"Meeting: {recording_id}"
 
 
-def _resolve_note_path(notebook: str, recording_id: str, recorded_at: datetime) -> Path:
-    """Markdown note path for a recording (no directories created): the notebook's
-    root, named by the recording ID, which starts with the date."""
-    return get_config().notebook_dir(notebook) / f"{recording_id}.md"
+@dataclass
+class TranscriptTarget:
+    """Where a transcript note goes: a notebook, and optionally a section folder."""
+
+    notebook: str
+    section: str | None = None
+
+    @property
+    def directory(self) -> Path:
+        base = get_config().notebook_dir(self.notebook)
+        return base / self.section if self.section else base
+
+    @property
+    def label(self) -> str:
+        return f"{self.notebook}/{self.section}" if self.section else self.notebook
+
+    def note_path(self, recording_id: str) -> Path:
+        """The note for RECORDING_ID (no directories created). The ID starts with
+        the date, so notes sort by when they were recorded."""
+        return self.directory / f"{recording_id}.md"
+
+
+def resolve_transcript_target(notebook: str | None) -> TranscriptTarget | None:
+    """-n notebook[/section] (fuzzy-matched), else the working directory's notebook
+    and section. None when neither applies: the caller asks (`ask_transcript_target`).
+    """
+    from nb.cli.utils import resolve_cli_context
+    from nb.core.context import resolve_context
+
+    if notebook:
+        ctx = resolve_cli_context(notebook)
+        return TranscriptTarget(ctx.notebook, ctx.section)
+    here = resolve_context()
+    if here is not None and here.from_location:
+        return TranscriptTarget(here.notebook, here.section)
+    return None
+
+
+def _can_prompt() -> bool:
+    return sys.stdin.isatty()
+
+
+def ask_transcript_target() -> TranscriptTarget:
+    """Ask which notebook[/section] gets the transcript; Enter takes the default
+    notebook. Without a terminal (scripts, tests) the default is used silently."""
+    from rich.prompt import Prompt
+
+    from nb.cli.utils import resolve_notebook
+    from nb.core.context import split_notebook_ref
+    from nb.core.notebooks import get_default_transcript_notebook
+    from nb.utils.fuzzy import UserCancelled
+
+    default = get_default_transcript_notebook()
+    if not _can_prompt():
+        return TranscriptTarget(default)
+    names = get_config().notebook_names()
+    console.print(f"[dim]Notebooks: {', '.join(names)}[/dim]")
+    while True:
+        answer = Prompt.ask(
+            "Save the transcript to (notebook[/section])", default=default
+        ).strip()
+        name, section = split_notebook_ref(answer or default)
+        try:
+            resolved = resolve_notebook(name)
+        except UserCancelled:
+            continue
+        if resolved:
+            return TranscriptTarget(resolved, section)
+
+
+def _target_or_ask(target: TranscriptTarget | None) -> TranscriptTarget:
+    return target if target is not None else ask_transcript_target()
 
 
 def _write_transcript_note(
     result: TranscriptResult,
     recording_id: str,
     recorded_at: datetime,
-    notebook: str | None = None,
+    target: TranscriptTarget,
     speaker_names: dict[int, str] | None = None,
     dictation: bool = False,
     user_notes: str | None = None,
@@ -1215,17 +1309,11 @@ def _write_transcript_note(
     markdown, and returns the note path. Parent directories are created by
     ``to_markdown``.
     """
+    from nb.cli.utils import get_display_path
     from nb.recorder.formatter import to_markdown
 
-    config = get_config()
-
-    if notebook is None:
-        from nb.core.notebooks import get_default_transcript_notebook
-
-        notebook = get_default_transcript_notebook()
-
     title = _transcript_title(recording_id, dictation)
-    md_path = _resolve_note_path(notebook, recording_id, recorded_at)
+    md_path = target.note_path(recording_id)
 
     # Generate meeting notes with LLM if requested
     meeting_summary = None
@@ -1247,15 +1335,13 @@ def _write_transcript_note(
         user_notes=user_notes,
         meeting_summary=meeting_summary,
     )
-    console.print(
-        f"[green]Transcript saved:[/green] {md_path.relative_to(config.notes_root)}"
-    )
+    console.print(f"[green]Transcript saved:[/green] {get_display_path(md_path)}")
     return md_path
 
 
 def _transcribe_recording(
     wav_path: Path,
-    notebook: str | None = None,
+    target: TranscriptTarget | None = None,
     speakers: str | None = None,
     attendees: str | None = None,
     delete_audio: bool = False,
@@ -1263,7 +1349,7 @@ def _transcribe_recording(
     user_notes: str | None = None,
     summarize: bool = False,
 ) -> None:
-    """Transcribe a recording and save outputs."""
+    """Transcribe a recording and save outputs (TARGET None: ask, before uploading)."""
     from nb.recorder.formatter import (
         parse_attendees,
         parse_speaker_names,
@@ -1279,6 +1365,8 @@ def _transcribe_recording(
         console.print("[red]Deepgram API key not found.[/red]")
         console.print("[dim]Set DEEPGRAM_API_KEY environment variable.[/dim]")
         raise SystemExit(1)
+
+    target = _target_or_ask(target)
 
     start_time = time.time()
     console.print("[cyan]Uploading to Deepgram...[/cyan]")
@@ -1323,7 +1411,7 @@ def _transcribe_recording(
         result,
         recording_id=wav_path.stem,
         recorded_at=datetime.now(),
-        notebook=notebook,
+        target=target,
         speaker_names=speaker_names,
         dictation=dictation,
         user_notes=user_notes,

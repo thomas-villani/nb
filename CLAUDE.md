@@ -27,8 +27,8 @@ uv sync --dev        # Include dev tools (pytest, ruff, black, mypy)
 > for the target design and the staged plan. Stages 1 (cuts, FTS-only search, lazy CLI
 > loading), 2 (notebook model: `.nb.toml`, `nb init/add/remove`, context resolution),
 > 3 (flat per-notebook dailies, `nb week`, carry-over), 4 (scoped `nb todo`, context-aware
-> `todo add`, `nb todo triage`, no `todo_exclude`) and 5 (the staged `nb open` resolver) are
-> done; recording, MCP and phone capture are next.
+> `todo add`, `nb todo triage`, no `todo_exclude`), 5 (the staged `nb open` resolver) and 6
+> (transcripts routed to the context notebook) are done; MCP and phone capture are next.
 
 ## Architecture
 
@@ -301,6 +301,16 @@ General in its Notebooks panel, groups rows by scope, and `m` moves a todo. Movi
 `move_todo` / `move_todos_batch`, which also drop the old index rows.
 
 ## Audio Recording (`nb record`)
+
+**Where transcripts go** (`nb/cli/record.py`): `resolve_transcript_target(-n)` gives a
+`TranscriptTarget` (notebook + optional section) from `-n notebook[/section]`, else the working
+directory's notebook and section, else None, and the caller asks (`ask_transcript_target`, Enter =
+default notebook; without a terminal the default is used silently). `nb record start` resolves it
+before recording and asks only after it stops; `record transcribe`/`recover` and `nb transcribe`
+ask before uploading. All four write through `_write_transcript_note`. The note is
+`<target dir>/<recording id>.md`; audio and JSON stay in `.nb/recordings/`. `nb transcribe` takes
+any format Deepgram reads (audio or video), dates the note by the file's mtime, never overwrites
+(`-2`, `-3`), and summarizes by default like `nb record`.
 
 `nb/recorder/audio.py` captures the mic and system audio into a stereo WAV
 (**left = mic, right = system audio**), which `nb record start` then sends to Deepgram.
