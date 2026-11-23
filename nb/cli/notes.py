@@ -16,6 +16,7 @@ from nb.cli.utils import (
     get_stdin_content,
     open_or_show_note,
     print_note,
+    resolve_cli_context,
     resolve_note_ref,
 )
 from nb.config import get_config
@@ -201,25 +202,41 @@ def week(offset: int, notebook: str | None, all_notebooks: bool) -> None:
     "-s", "--show", is_flag=True, help="Print note to console instead of opening editor"
 )
 @click.option(
-    "--notebook", "-n", help="Filter by notebook", shell_complete=complete_notebook
+    "--notebook",
+    "-n",
+    help="Notebook (default: the current directory's)",
+    shell_complete=complete_notebook,
+)
+@click.option(
+    "--all", "-a", "all_notebooks", is_flag=True, help="Across every notebook"
 )
 @click.option("--viewed", is_flag=True, help="Use last viewed instead of last modified")
-def last_note(show: bool, notebook: str | None, viewed: bool) -> None:
+@click.pass_context
+def last_note(
+    ctx: click.Context,
+    show: bool,
+    notebook: str | None,
+    all_notebooks: bool,
+    viewed: bool,
+) -> None:
     """Open the most recently modified (or viewed) note.
 
-    By default opens the last modified note. Use --viewed to open
-    the last viewed note instead.
+    Inside a notebook (or a member's directory) it looks only in that notebook;
+    elsewhere, and with --all, in every notebook. Use --viewed to open the last
+    viewed note instead of the last modified one.
 
     \b
     Examples:
-      nb last                # Open last modified note
-      nb last -s             # Show last modified note (print to console)
-      nb last -n work        # Last modified note in 'work' notebook
+      nb last                # Last modified note here (anywhere, outside a notebook)
+      nb last -s             # Print it instead of opening the editor
+      nb last -n work        # Last modified note in 'work'
+      nb last --all          # Last modified note in any notebook
       nb last --viewed       # Last viewed note
-      nb last --viewed -n daily  # Last viewed note in 'daily' notebook
     """
-    from nb.core.notes import get_last_modified_note, get_last_viewed_note
+    from nb.core.notes import get_last_viewed_note
 
+    show = show or bool(ctx.obj and ctx.obj.get("show"))
+    notebook = _last_scope(notebook, all_notebooks)
     if viewed:
         path = get_last_viewed_note(notebook=notebook)
         if not path:
@@ -228,14 +245,38 @@ def last_note(show: bool, notebook: str | None, viewed: bool) -> None:
                 console.print("[dim]Try without -n to search all notebooks.[/dim]")
             raise SystemExit(1)
     else:
-        path = get_last_modified_note(notebook=notebook)
-        if not path:
-            console.print("[dim]No notes found.[/dim]")
-            if notebook:
-                console.print("[dim]Try 'nb index' to ensure notes are indexed.[/dim]")
-            raise SystemExit(1)
+        path = _last_modified(notebook)
 
     open_or_show_note(path, show=show)
+
+
+def _last_scope(notebook: str | None, all_notebooks: bool) -> str | None:
+    """Notebook for `nb last`: -n, else the working directory's, else None (all)."""
+    if all_notebooks:
+        return None
+    if notebook:
+        return resolve_cli_context(notebook).notebook
+    from nb.core.context import context_from_path
+
+    here = context_from_path(Path.cwd())
+    return here.notebook if here else None
+
+
+def _last_modified(notebook: str | None) -> Path:
+    """The last modified note in NOTEBOOK (None = all), after an incremental reindex
+    of that notebook so notes edited outside nb count. Exits if there is none."""
+    from nb.core.notes import get_last_modified_note
+
+    if notebook:
+        from nb.index.scanner import index_all_notes
+
+        index_all_notes(notebook=notebook)
+    path = get_last_modified_note(notebook=notebook)
+    if not path:
+        where = f" in {notebook}" if notebook else ""
+        console.print(f"[dim]No notes found{where}.[/dim]")
+        raise SystemExit(1)
+    return path
 
 
 @click.command("history")
@@ -617,20 +658,14 @@ def open_date(
     """
     from rich.prompt import Confirm
 
-    from nb.core.notes import create_note, get_last_modified_note
+    from nb.core.notes import create_note
 
     show = ctx.obj and ctx.obj.get("show")
     config = get_config()
 
     # Handle "last" as a special case - open the most recently modified note
     if note_ref.lower() == "last":
-        path = get_last_modified_note(notebook=notebook)
-        if not path:
-            console.print("[dim]No notes found.[/dim]")
-            if notebook:
-                console.print("[dim]Try 'nb index' to ensure notes are indexed.[/dim]")
-            raise SystemExit(1)
-        open_or_show_note(path, show=show)
+        open_or_show_note(_last_modified(_last_scope(notebook, False)), show=show)
         return
 
     try:

@@ -155,6 +155,12 @@ def search_cmd(
 
     notebook, section, scope_note = _search_scope(notebook, all_notebooks, section)
 
+    # Pick up edits made outside nb (an IDE, git pull). A no-change scan is a stat
+    # per file (needs_reindex), so this stays cheap.
+    from nb.index.scanner import index_all_notes
+
+    index_all_notes(notebook=notebook)
+
     # Build filters
     filters: dict[str, str | dict[str, str]] = {}
     if tag:

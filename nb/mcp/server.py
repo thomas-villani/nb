@@ -1,6 +1,6 @@
 """FastMCP server entry point for nb's pluggable memory.
 
-Run via ``nb serve --mcp`` or the ``nb-mcp`` console script. Transport is stdio
+Run via the ``nb-mcp`` console script. Transport is stdio
 only (v1): the MCP client launches this process and talks to it over stdin/stdout,
 so all human-facing notices MUST go to stderr to avoid corrupting the protocol.
 

@@ -166,7 +166,7 @@ nb quickcapture status               # Show autostart state
 nb quickcapture uninstall            # Stop running at login
 
 # MCP memory server: expose notes as cross-tool memory (needs --extra mcp)
-nb serve --mcp                       # Serve over stdio for MCP clients
+nb-mcp                               # The server MCP clients launch (stdio)
 nb mcp print-config                  # Emit a client config block to paste
 nb mcp log -f                        # Follow the agent write log
 

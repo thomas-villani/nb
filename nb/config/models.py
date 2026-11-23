@@ -206,7 +206,7 @@ class LLMConfig:
 
 @dataclass
 class McpConfig:
-    """Settings for the MCP memory server (`nb serve --mcp`).
+    """Settings for the MCP memory server (`nb-mcp`).
 
     Exposes an `nb` notes store as cross-tool memory over the Model Context
     Protocol. See etc/mcp-memory-spec.md.

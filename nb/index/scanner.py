@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -86,6 +87,13 @@ def _extract_note_data(path: Path, notes_root: Path) -> NoteData | None:
     # This must happen before reading content/hash to avoid re-indexing next time
     normalize_due_dates_in_file(full_path)
 
+    # mtime BEFORE reading: a write after this changes mtime, so an mtime that still
+    # matches at the next scan proves the stored content is current (needs_reindex)
+    try:
+        mtime = full_path.stat().st_mtime
+    except OSError:
+        mtime = None
+
     # Now read the normalized content and compute hash
     note = get_note(path, notes_root)
     if not note:
@@ -96,12 +104,6 @@ def _extract_note_data(path: Path, notes_root: Path) -> NoteData | None:
         content = full_path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         content = ""
-
-    # Get file mtime for caching (after normalization)
-    try:
-        mtime = full_path.stat().st_mtime
-    except OSError:
-        mtime = None
 
     # Check for todo_exclude in frontmatter and extract links
     from nb.utils.markdown import (
@@ -360,13 +362,15 @@ def get_file_hash(path: Path) -> str:
 def needs_reindex(path: Path, notes_root: Path | None = None) -> bool:
     """Check if a file needs to be reindexed.
 
-    Compares the file's content hash against the stored hash in the database.
-    This approach was chosen over mtime-based checking due to occasional
-    mtime inconsistencies on some platforms (particularly Windows).
+    An unchanged mtime means unchanged content: the indexer records mtime *before*
+    reading the file, so any later write moves it. Only when mtime differs is the
+    content hashed, so a touched-but-identical file (or an mtime glitch) costs one
+    hash, never a reindex. This keeps a no-change scan to a stat per file, cheap
+    enough to run before every search.
 
     Returns True if:
     - File is not in the database
-    - File's content hash differs from the stored hash
+    - mtime differs and the content hash differs from the stored hash
     """
     if notes_root is None:
         notes_root = get_config().notes_root
@@ -383,10 +387,12 @@ def needs_reindex(path: Path, notes_root: Path | None = None) -> bool:
     if not row:
         return True  # New file
 
-    # Fast path: mtime unchanged AND hash matches means file unchanged
-    # Note: We can't trust mtime alone due to potential race conditions
-    # where mtime was captured but old content was read during indexing.
-    # Always verify with content hash for correctness.
+    try:
+        if row["mtime"] is not None and path.stat().st_mtime == row["mtime"]:
+            return False
+    except OSError:
+        return True
+
     current_hash = get_file_hash(path)
     if row["content_hash"] == current_hash:
         return False  # Content unchanged, no reindex needed
@@ -457,17 +463,42 @@ def count_files_to_index(
 
 
 def _native_files(config, notes_root: Path, notebook: str | None) -> list[Path]:
-    note_files = scan_notes(notes_root)
-    if notebook:
-        nb = config.get_notebook(notebook)
-        if nb is None:
-            return []
-        note_files = [
-            f
-            for f in note_files
-            if (owner := config.notebook_for_path(f)) and owner[0].name == notebook
-        ]
-    return note_files
+    """Native files of NOTEBOOK (all of scan_notes when None).
+
+    A single notebook walks only its own directory, with the same ignores scan_notes
+    applies there (its own, plus notes_root's when it sits under notes_root), minus
+    files owned by a notebook nested inside it. Walking the whole root and asking
+    notebook_for_path per file was the slow part of every scoped refresh.
+    """
+    if not notebook:
+        return scan_notes(notes_root)
+    nb = config.get_notebook(notebook)
+    if nb is None:
+        return []
+    root = config.notebook_root(nb)
+    if not root.exists():
+        return []
+    files = walk_markdown(root, ignore_spec_for(root))
+
+    if root.is_relative_to(notes_root) and root != notes_root:
+        outer = ignore_spec_for(notes_root)
+        if outer is not None:
+            files = [
+                f
+                for f in files
+                if not outer.match_file(f.relative_to(notes_root).as_posix())
+            ]
+
+    nested = [
+        str(r) + os.sep
+        for other in config.notebooks
+        if other.name != notebook
+        and (r := config.notebook_root(other)) != root
+        and r.is_relative_to(root)
+    ]
+    if nested:
+        files = [f for f in files if not str(f).startswith(tuple(nested))]
+    return files
 
 
 def index_all_notes(
@@ -700,6 +731,12 @@ def index_linked_note(
         _index_converted_member(path, notebook, alias, notes_root, section)
         return
 
+    # mtime before reading (see _extract_note_data)
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        mtime = None
+
     note = get_note(path, notes_root)
     if not note:
         return
@@ -711,12 +748,6 @@ def index_linked_note(
         content = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         content = ""
-
-    # Get file mtime for caching
-    try:
-        mtime = path.stat().st_mtime
-    except OSError:
-        mtime = None
 
     # Determine effective todo_exclude with proper precedence:
     # 1. If frontmatter explicitly sets todo_exclude (true OR false), use that
@@ -847,13 +878,13 @@ def _index_converted_member(
     """
     from nb.utils.convert import to_markdown_text
 
+    try:
+        mtime: float | None = path.stat().st_mtime  # before reading; see needs_reindex
+    except OSError:
+        mtime = None
     content = to_markdown_text(path)
     if content is None:
         return
-    try:
-        mtime: float | None = path.stat().st_mtime
-    except OSError:
-        mtime = None
     note_path = db_path(path, notes_root)
     db = get_db()
     db.execute(

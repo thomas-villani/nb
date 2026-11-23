@@ -529,7 +529,12 @@ def resolve_note(
         if name.lower() == note_ref_lower:
             return path
 
-    # Try fuzzy matching with context display
+    # Try fuzzy matching with context display. No close candidates is a quiet miss:
+    # callers fall back (context notebook -> everywhere -> titles) or report it.
+    from nb.utils.fuzzy import get_fuzzy_matches
+
+    if not get_fuzzy_matches(note_ref, list(name_to_path)):
+        return None
     if interactive:
         resolved_name = prompt_fuzzy_selection_with_context(
             note_ref,
@@ -741,7 +746,22 @@ def resolve_note_ref(
             return None
         return note_path
 
-    # No notebook specified - check various possibilities
+    # No notebook specified. Inside a notebook (or a member's directory), look there
+    # first, so `nb open ideas` in a repo finds <repo>/ideas.md; on a miss, fall back
+    # to the global lookup below.
+    from nb.core.context import context_from_path
+
+    here = context_from_path(Path.cwd())
+    if here is not None and config.get_notebook(here.notebook):
+        found = resolve_note_ref(
+            note_ref,
+            notebook=here.notebook,
+            ensure_exists=True,
+            create_daily=False,
+            interactive=interactive,
+        )
+        if found is not None:
+            return found
 
     # First check if it's a path to an existing note
     note_path = ensure_note_path(note_ref, notes_root=config.notes_root)

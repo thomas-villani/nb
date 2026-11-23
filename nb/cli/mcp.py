@@ -1,4 +1,4 @@
-"""CLI commands for the MCP memory server (`nb serve --mcp`, `nb mcp ...`).
+"""CLI commands for the MCP memory server (`nb mcp ...`; the server itself is `nb-mcp`).
 
 Exposes an nb notes store as portable, cross-tool memory over the Model Context
 Protocol. See etc/mcp-memory-spec.md.
@@ -18,57 +18,14 @@ console = Console()
 
 
 def register_mcp_commands(cli: click.Group) -> None:
-    """Register the `serve` command and the `mcp` inspection group."""
-
-    # ----------------------------------------------------------------- serve #
-    @cli.command()
-    @click.option(
-        "--mcp",
-        "mcp_flag",
-        is_flag=True,
-        help="Serve the MCP memory server over stdio.",
-    )
-    @click.option(
-        "--memory-notebook",
-        "memory_notebook",
-        default=None,
-        help="Notebook that remember() writes to (overrides config/env).",
-    )
-    @click.option(
-        "--profile",
-        type=click.Choice(["memory", "full"]),
-        default=None,
-        help="Tool profile (default: memory).",
-    )
-    @click.pass_context
-    def serve(
-        ctx: click.Context,
-        mcp_flag: bool,
-        memory_notebook: str | None,
-        profile: str | None,
-    ) -> None:
-        """Run nb as a server for other tools.
-
-        \b
-        Currently exposes the MCP memory server over stdio so MCP clients
-        (Claude Desktop, Claude Code, Cursor, ...) can recall from and remember
-        into your notes:
-
-        \b
-            nb serve --mcp
-            nb serve --mcp --memory-notebook brain
-        """
-        if not mcp_flag:
-            click.echo(ctx.get_help())
-            ctx.exit(0)
-        _run_server(memory_notebook, profile)
+    """Register the `mcp` inspection group."""
 
     # ----------------------------------------------------------------- mcp grp #
     @cli.group()
     def mcp() -> None:
         """Inspect and configure the MCP memory server.
 
-        Run the server itself with `nb serve --mcp`. These subcommands are for
+        MCP clients run the server itself as `nb-mcp`. These subcommands are for
         the human: review the write log and emit client config.
         """
         pass
@@ -151,15 +108,3 @@ def register_mcp_commands(cli: click.Group) -> None:
         }
         # Plain echo (not Rich) so the JSON is copy-paste clean.
         click.echo(json.dumps(block, indent=2))
-
-
-def _run_server(memory_notebook: str | None, profile: str | None) -> None:
-    """Shared launcher used by `nb serve --mcp`."""
-    try:
-        from nb.mcp.server import run_server
-    except ImportError as e:  # pragma: no cover
-        console.print(f"[red]Failed to import MCP server: {e}[/red]")
-        console.print("[dim]Install MCP support: uv sync --extra mcp[/dim]")
-        raise SystemExit(1) from None
-
-    run_server(memory_notebook=memory_notebook, profile=profile)

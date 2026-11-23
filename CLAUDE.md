@@ -54,7 +54,10 @@ freely, but never put non-derivable data in a cache table or drop a state table.
 ## Key Patterns
 
 - **Todo extraction**: Parses `- [ ]`, `- [^]`, `- [x]` checkboxes with metadata (`@due()`, `@priority()`, `#tags`)
-- **Change detection**: SHA256 hash per file for incremental indexing
+- **Change detection** (`needs_reindex`): an unchanged mtime means unchanged content, because
+  the indexer stats a file *before* reading it; only a changed mtime costs a SHA256 compare. So a
+  no-change scan is a stat per file, and `nb search` / `nb last` refresh their scope before
+  querying (edits made in an IDE show up). Keep the stat-before-read order in the index paths.
 - **Todo IDs**: First 8 chars of SHA256(path:content) - stable but changes if content/path changes (displayed as 6 chars in CLI for brevity)
 - **Dailies** (`nb/core/daily.py`): every notebook has its own, flat:
   `<notebook>/daily/YYYY-MM-DD.md`. The notebook named `daily` holds them at its root
