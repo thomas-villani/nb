@@ -1295,6 +1295,11 @@ def move_todo(
     if deleted_line is None:
         raise ValueError(f"Failed to delete todo from source: {todo_id}")
 
+    # The old line is gone from its file; drop its index row too
+    from nb.index.todos_repo import delete_todo
+
+    delete_todo(todo.id)
+
     # Add to destination
     new_todo = add_raw_todo_to_note(raw_line, dest_path, section, notes_root)
 
@@ -1423,6 +1428,12 @@ def move_todos_batch(
                 todo.line_number,
                 expected_content=todo.content,
             )
+
+    # The old lines are gone from their files; drop their index rows too
+    from nb.index.todos_repo import delete_todo
+
+    for todo, _raw_line in todos_to_move:
+        delete_todo(todo.id)
 
     # Add all to destination
     new_todos: list[Todo] = []

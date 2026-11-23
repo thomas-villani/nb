@@ -26,9 +26,9 @@ uv sync --dev        # Include dev tools (pytest, ruff, black, mypy)
 > **In progress:** `nb` is being simplified (branch `simplify`); see `docs/simplification.md`
 > for the target design and the staged plan. Stages 1 (cuts, FTS-only search, lazy CLI
 > loading), 2 (notebook model: `.nb.toml`, `nb init/add/remove`, context resolution),
-> 3 (flat per-notebook dailies, `nb week`, carry-over) and most of 4 (scoped `nb todo`,
-> context-aware `todo add`, no `todo_exclude`) are done; triage, `nb open`, recording and MCP
-> are next.
+> 3 (flat per-notebook dailies, `nb week`, carry-over) and 4 (scoped `nb todo`, context-aware
+> `todo add`, `nb todo triage`, no `todo_exclude`) are done; `nb open`, recording and MCP are
+> next.
 
 ## Architecture
 
@@ -285,6 +285,11 @@ section. `--note`, several `-n`, `-S` and `-xs` give the old flat listing (`_lis
 notebook (cwd or `-n nb/section`) -> that directory's todo file (`todo_file_for`: an existing
 `todo.md`/`TODO.md`, else a new `todo.md`); outside any notebook -> General. In the `daily`
 notebook, adds go to today's daily.
+
+`nb todo triage` (`nb/cli/todos/triage.py`) walks General one item at a time (move / done /
+delete / skip); it re-reads the list after every action. The TUI (`nb/tui/todos.py`) pins
+General in its Notebooks panel, groups rows by scope, and `m` moves a todo. Moving goes through
+`move_todo` / `move_todos_batch`, which also drop the old index rows.
 
 ## Audio Recording (`nb record`)
 

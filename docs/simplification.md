@@ -395,6 +395,36 @@ Carried into later stages:
   todos indexed), but `nb today`/`week` won't find them. The plan is to trial the new layout in a
   blank notes root first and later move over only the notebooks worth keeping.
 
+## Trial feedback (2026-11-23)
+
+- `nb open NAME` and `nb last` look in the working directory's notebook first (`nb last --all`
+  for everywhere); `nb search` refreshes its scope's index first, so edits made in an IDE are
+  found. Change detection trusts an unchanged mtime (recorded before the file is read) and
+  hashes only when it moved. `nb serve` is gone; MCP clients run `nb-mcp`.
+
+## Stage 4 notes (done 2026-11-23)
+
+- **No `todo_exclude`**: notebook, section and frontmatter settings, `SectionConfig`, `nb config
+  exclude/include` and `nb notebooks create --todo-exclude` are gone (old keys are ignored).
+  `@owner(...)` / `@for(...)` parsing and the `owner` column are gone too.
+- **Listing** (`nb/core/todo_scope.py`): General first, always; then the current section, with
+  the notebook's other sections collapsed to counts (`-e` expands). Two choices the design left
+  open: at a notebook's root the whole notebook is shown expanded (collapsing everything there
+  would show only counts), and outside any notebook the default notebook is shown with one count
+  line for the others. `daily/` is not a section; dailies belong to the notebook. `--all` gives
+  every notebook a group, `-n` picks one and wins over `--all`. `--note`, several `-n`, `-S` and
+  `-xs` keep the flat listing. The old `-x/--expand` (wide rows) is now `-w/--wide`.
+- **`nb todo add`**: inside a notebook it writes to that directory's todo file, an existing
+  `todo.md`/`TODO.md` or a new `todo.md`; outside, and with `-g`, to General; `--today` to the
+  context's daily; `-n nb/section`. In the `daily` notebook, adds go to today's daily.
+- **`nb todo triage`** walks General: move (to `notebook[/section]`, defaulting to the
+  directory's notebook; a missing section is confirmed before it is created), done, delete,
+  skip, quit. The TUI (`nb todo -i`) opens on the context notebook, pins General in the
+  Notebooks panel, groups rows (All: General then each notebook; a notebook: then each
+  section), and `m` moves the selected todo, which with `d`/`x` on General is triage.
+- `move_todo` / `move_todos_batch` now drop the moved todos' old index rows (they used to linger
+  until the next reindex).
+
 ## Resolved
 
 - `nb todo add` inside a project goes to the project; the general list is for context-free adds

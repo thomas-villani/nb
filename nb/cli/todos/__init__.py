@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from pathlib import Path
 
 import click
 
@@ -298,7 +299,22 @@ def todo(
     if interactive:
         from nb.tui.todos import run_interactive_todos
 
-        run_interactive_todos()
+        start: list[str] | None = None
+        if notebook:
+            from nb.cli.utils import resolve_cli_context
+
+            start = [resolve_cli_context(notebook[0]).notebook]
+        elif not show_all:
+            from nb.core.context import context_from_path
+
+            here = context_from_path(Path.cwd())
+            start = [here.notebook] if here else None
+        run_interactive_todos(
+            show_completed=include_completed,
+            tag=tag,
+            notebooks=start,
+            exclude_notebooks=list(exclude_notebook) if exclude_notebook else None,
+        )
         return
 
     from nb.utils.fuzzy import UserCancelled
@@ -758,6 +774,25 @@ def _add_to_target(
         console.print(f"[green]Added {len(added)} todos to {where}[/green]")
         for t in added:
             console.print(f"  [dim]{t.id[:TODO_ID_DISPLAY_LEN]}[/dim] {t.content}")
+
+
+@todo.command("triage")
+def todo_triage() -> None:
+    """Walk the general list one item at a time and file it.
+
+    \b
+    For each open todo in the general list (notes_root/todo.md):
+      m  move it to a notebook or notebook/section (its todo.md)
+      d  mark it done
+      x  delete it
+      s  skip it for now
+      q  stop
+
+    Inside a notebook, the move destination defaults to it.
+    """
+    from .triage import run_triage
+
+    run_triage()
 
 
 @todo.command("done")
