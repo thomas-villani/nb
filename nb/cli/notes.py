@@ -666,15 +666,16 @@ def open_date(
       nb open friday -n work      # Open Friday in work notebook
       nb open mytodo -n nbcli     # Open linked note 'mytodo' in notebook 'nbcli'
 
-    Both notebook and note names support fuzzy matching - if no exact match
-    is found, similar options will be suggested interactively.
+    Matching, first rule that hits wins: exact name or path, a date, a prefix of the
+    path or name, part of the path ("clients/acme"), the title. Several hits give a
+    picker; none gives "did you mean". The current directory's notebook is searched
+    first, then every notebook (-n: only that one).
     """
     from rich.prompt import Confirm
 
     from nb.core.notes import create_note
 
     show = ctx.obj and ctx.obj.get("show")
-    config = get_config()
 
     # Handle "last" as a special case - open the most recently modified note
     if note_ref.lower() == "last":
@@ -718,14 +719,7 @@ def open_date(
     display_name = potential_path.name
     if Confirm.ask(f"Note '{display_name}' doesn't exist. Create it?", default=True):
         # (Dates were already created as dailies by the first resolve.)
-        try:
-            rel_path = potential_path.relative_to(config.notes_root)
-        except ValueError:
-            console.print(
-                f"[red]Cannot create note outside notes root: {potential_path}[/red]"
-            )
-            raise SystemExit(1) from None
-        path = create_note(rel_path)
+        path = create_note(potential_path)
 
         if path and path.exists():
             console.print(f"[green]Created:[/green] {display_name}")
@@ -861,21 +855,21 @@ def new_note(
 
 
 @click.command("edit")
-@click.argument("path", shell_complete=complete_note_ref)
-def edit_note(path: str) -> None:
-    """Open an existing note in the editor.
-
-    PATH is relative to the notes root.
-    """
-    from nb.cli.utils import ensure_note_path
-
-    full_path = ensure_note_path(path)
-
-    if not full_path.exists():
-        console.print(f"[red]Note not found:[/red] {path}")
+@click.argument("note_ref", shell_complete=complete_note_ref)
+@click.option(
+    "--notebook", "-n", help="Notebook to look in", shell_complete=complete_notebook
+)
+def edit_note(note_ref: str, notebook: str | None) -> None:
+    """Open an existing note in the editor (matched as in `nb open`, never created)."""
+    try:
+        path = resolve_note_ref(note_ref, notebook=notebook)
+    except UserCancelled:
+        console.print("[dim]Cancelled.[/dim]")
+        raise SystemExit(1) from None
+    if path is None or not path.exists():
+        console.print(f"[red]Note not found:[/red] {note_ref}")
         raise SystemExit(1)
-
-    open_note(full_path)
+    open_note(path)
 
 
 @click.command("log")

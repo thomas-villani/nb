@@ -194,10 +194,27 @@ def read_note(ctx: MemoryContext, ref: str) -> str:
     # 1) Try id resolution (as returned in recall citations).
     path = get_note_by_id(ref, notes_root=ctx.notes_root)
 
-    # 2) Fall back to path resolution (absolute or relative to notes_root).
+    # 2) A path (absolute or relative to notes_root).
     if path is None:
         candidate = Path(ref)
         path = candidate if candidate.is_absolute() else ctx.notes_root / candidate
+
+    # 3) Otherwise the `nb open` matcher: names, partial paths, titles, dates. The
+    #    server's working directory means nothing, so every readable notebook is searched.
+    if not path.is_file():
+        from nb.core.resolve import resolve_ref
+
+        res = resolve_ref(ref, use_cwd=False, readable=ctx.is_readable)
+        if res.path is not None:
+            path = res.path
+        elif res.matches:
+            lines = [f"Several notes match '{ref}'; read one by path:"]
+            lines += [f"- {c.label}  ({c.path})" for c in res.matches[:20]]
+            return "\n".join(lines)
+        elif res.suggestions:
+            lines = [f"Note not found: {ref}. Closest:"]
+            lines += [f"- {c.label}  ({c.path})" for c in res.suggestions]
+            return "\n".join(lines)
 
     try:
         resolved = path.resolve()
@@ -267,9 +284,11 @@ def register_memory_tools(mcp, ctx: MemoryContext) -> None:
 
     @mcp.tool(name="read_note")
     def read_note_tool(ref: str) -> str:
-        """Read the full content of a note by its path or id.
+        """Read the full content of a note.
 
         Args:
-            ref: Note path or id, as returned in recall citations.
+            ref: Note path or id, as returned in recall citations; or a note name,
+                partial path ("work/meet"), title, or date ("friday"). Several matches
+                come back as a list of paths to choose from.
         """
         return read_note(ctx, ref)

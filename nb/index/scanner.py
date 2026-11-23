@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from nb.config import get_config
 
@@ -336,11 +336,20 @@ def scan_member_files(
 
 
 def db_path(path: Path, notes_root: Path) -> str:
-    """How a file's path is stored in the index: relative to notes_root when under it."""
-    try:
-        return normalize_path(path.relative_to(notes_root))
-    except ValueError:
-        return normalize_path(path)
+    """How a file's path is stored in the index: relative to notes_root when under it.
+
+    A string-prefix test (case-insensitive where the OS is), because Path.relative_to
+    was a measurable share of every refresh.
+    """
+    s, root = str(path), str(notes_root).rstrip("\\/")
+    n = len(root)
+    if (
+        len(s) > n + 1
+        and s[n] in "\\/"
+        and os.path.normcase(s[:n]) == os.path.normcase(root)
+    ):
+        return normalize_path(s[n + 1 :])
+    return normalize_path(path)
 
 
 def get_file_hash(path: Path) -> str:
@@ -353,7 +362,12 @@ def get_file_hash(path: Path) -> str:
     return make_note_hash(content)
 
 
-def needs_reindex(path: Path, notes_root: Path | None = None) -> bool:
+_UNSET: Any = object()
+
+
+def needs_reindex(
+    path: Path, notes_root: Path | None = None, stored: Any = _UNSET
+) -> bool:
     """Check if a file needs to be reindexed.
 
     An unchanged mtime means unchanged content: the indexer records mtime *before*
@@ -365,6 +379,9 @@ def needs_reindex(path: Path, notes_root: Path | None = None) -> bool:
     Returns True if:
     - File is not in the database
     - mtime differs and the content hash differs from the stored hash
+
+    STORED, when given, is the file's (mtime, content_hash) row or None, preloaded by
+    `_stored_rows` so a scan doesn't query once per file.
     """
     if notes_root is None:
         notes_root = get_config().notes_root
@@ -372,11 +389,13 @@ def needs_reindex(path: Path, notes_root: Path | None = None) -> bool:
     if not path.is_absolute():
         path = notes_root / path
 
-    db = get_db()
-    row = db.fetchone(
-        "SELECT mtime, content_hash FROM notes WHERE path = ?",
-        (db_path(path, notes_root),),
-    )
+    if stored is _UNSET:
+        row = get_db().fetchone(
+            "SELECT mtime, content_hash FROM notes WHERE path = ?",
+            (db_path(path, notes_root),),
+        )
+    else:
+        row = stored
 
     if not row:
         return True  # New file
@@ -495,6 +514,12 @@ def _native_files(config, notes_root: Path, notebook: str | None) -> list[Path]:
     return files
 
 
+def _stored_rows() -> dict[str, Any]:
+    """path -> (mtime, content_hash) row for every indexed note, in one query."""
+    rows = get_db().fetchall("SELECT path, mtime, content_hash FROM notes")
+    return {r["path"]: r for r in rows}
+
+
 def index_all_notes(
     notes_root: Path | None = None,
     force: bool = False,
@@ -544,9 +569,15 @@ def index_all_notes(
             _logger.warning("Failed to index %s: %s", path, e)
 
     # Filter to files that need reindexing
-    files_to_index = [
-        path for path in note_files if force or needs_reindex(path, notes_root)
-    ]
+    if force:
+        files_to_index = list(note_files)
+    else:
+        rows = _stored_rows()
+        files_to_index = [
+            path
+            for path in note_files
+            if needs_reindex(path, notes_root, rows.get(db_path(path, notes_root)))
+        ]
 
     if not files_to_index:
         return member_count

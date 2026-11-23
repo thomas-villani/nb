@@ -26,9 +26,9 @@ uv sync --dev        # Include dev tools (pytest, ruff, black, mypy)
 > **In progress:** `nb` is being simplified (branch `simplify`); see `docs/simplification.md`
 > for the target design and the staged plan. Stages 1 (cuts, FTS-only search, lazy CLI
 > loading), 2 (notebook model: `.nb.toml`, `nb init/add/remove`, context resolution),
-> 3 (flat per-notebook dailies, `nb week`, carry-over) and 4 (scoped `nb todo`, context-aware
-> `todo add`, `nb todo triage`, no `todo_exclude`) are done; `nb open`, recording and MCP are
-> next.
+> 3 (flat per-notebook dailies, `nb week`, carry-over), 4 (scoped `nb todo`, context-aware
+> `todo add`, `nb todo triage`, no `todo_exclude`) and 5 (the staged `nb open` resolver) are
+> done; recording, MCP and phone capture are next.
 
 ## Architecture
 
@@ -81,6 +81,14 @@ freely, but never put non-derivable data in a cache table or drop a state table.
   command, add it to the table; `tests/test_cli_lazy.py` fails otherwise, and also fails
   if heavy modules (httpx, all2md, rich.markdown, recorder, AI) load at startup.
 - **Notebooks, members and context**: see "Notebooks" below.
+- **Note references** (`nb/core/resolve.py`): `resolve_ref` is the one matcher behind `nb open`,
+  `show`, `edit`, `where`, `delete`, `mv`, the todo `--note` filter and MCP `read_note`. Stages in
+  order, first stage with any hit decides (several hits -> picker, never a looser stage): alias,
+  exact path, exact stem, *date* (strict: digits, weekdays or named days; a bare month is not a
+  date), path prefix, stem prefix, substring, segments (`clients/acme`), exact title, title
+  substring; nothing -> fuzzy `suggestions`. Scope: `-n` or a leading notebook name alone; else the
+  cwd notebook, then everything. Candidates come from the index after an incremental refresh.
+  It never prompts: `nb.cli.utils.resolve_note_ref` adds the picker and "did you mean".
 - **Summaries** (`nb/core/ai/summarize.py`): one request per `nb summarize`, not per note.
   Notebook/tag targets read note content from the index (so members and converted documents
   are included, after an incremental reindex); `fit_notes` keeps short notes whole and trims

@@ -425,6 +425,27 @@ Carried into later stages:
 - `move_todo` / `move_todos_batch` now drop the moved todos' old index rows (they used to linger
   until the next reindex).
 
+## Stage 5 notes (done 2026-11-23)
+
+- **One resolver**, `nb/core/resolve.py` (`resolve_ref`, never prompts); the CLI wrapper
+  `resolve_note_ref` adds the picker. `nb open`, `show`, `edit` (now matched like `open`, never
+  creating), `where`, `delete`, `mv`, `cp`, the todo `--note` filter and MCP `read_note` (after
+  ids and paths) use it; `resolve_note` and `find_notes_by_title` are gone.
+- **Stages** as designed, plus three: an exact-stem stage before dates (a note named `friday`
+  beats the date), `segments` (`clients/acme` -> `clients/2026-11-02_acme-kickoff`), and titles
+  (exact, then substring) before the fuzzy fallback. Dates are strict: digits, weekday or named
+  day; `may`/`march` name notes. Outside any notebook a date means the default notebook's daily.
+- **Scope**: `-n` or a leading notebook name searches that notebook alone. Otherwise the cwd
+  notebook first, then every notebook. A leading name that is also a folder of the cwd notebook
+  (`daily/...` in a repo with a `daily/` folder) means the folder.
+- **Candidates** come from the index after an incremental refresh, so members, converted
+  documents and titles are covered. To keep that cheap the refresh now loads stored mtimes in one
+  query and `db_path` uses a string prefix: a no-change refresh of 3,000 notes went from 180 ms
+  to 66 ms (this also speeds up `nb search` and `nb last`), and a lookup across all notebooks
+  from 240 ms to ~95 ms (one notebook: ~35 ms).
+- `nb open NEW` creates the note in the current notebook and section (it used to refuse
+  outside notes_root).
+
 ## Resolved
 
 - `nb todo add` inside a project goes to the project; the general list is for context-free adds

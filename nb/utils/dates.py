@@ -35,8 +35,11 @@ NAMED_DATES: dict[str, Callable[[], date]] = {
 }
 
 
-def parse_fuzzy_date(text: str) -> date | None:
+def parse_fuzzy_date(text: str, fuzzy: bool = True) -> date | None:
     """Parse a fuzzy date expression into a date object.
+
+    With fuzzy=False, free text is accepted only when all of it is a date
+    ("nov 20" yes, "meeting 3" no).
 
     Supports:
     - Named dates: "today", "yesterday", "tomorrow"
@@ -97,7 +100,7 @@ def parse_fuzzy_date(text: str) -> date | None:
 
     # Try dateutil parser for everything else
     try:
-        parsed = dateutil_parser.parse(text, fuzzy=True, dayfirst=False)
+        parsed = dateutil_parser.parse(text, fuzzy=fuzzy, dayfirst=False)
         return parsed.date()
     except (ValueError, TypeError):
         pass
