@@ -30,8 +30,8 @@ uv sync --all-extras # Everything: recorder, mcp, quickcapture, dev tools, docs
 > loading), 2 (notebook model: `.nb.toml`, `nb init/add/remove`, context resolution),
 > 3 (flat per-notebook dailies, `nb week`, carry-over), 4 (scoped `nb todo`, context-aware
 > `todo add`, `nb todo triage`, no `todo_exclude`), 5 (the staged `nb open` resolver) and 6
-> (transcripts routed to the context notebook) are done. Next: stage 8 (phone capture, the web
-> form), which the user wants before stage 7 (MCP); see "Next" and "Later" in that doc.
+> (transcripts routed to the context notebook) and 8 (phone capture, done before 7) are done.
+> Next: stage 7 (MCP); see "Next" and "Later" in that doc.
 
 ## Architecture
 
@@ -41,6 +41,7 @@ nb/core/        Business logic (note/todo operations)
 nb/index/       SQLite database, file scanning, FTS5 full-text search
 nb/tui/         Interactive terminal UI (Rich)
 nb/quickcapture/ Windows global-hotkey quick-capture tray app
+nb/phone/       Phone capture: Cloudflare Worker (worker/), pull client, deploy
 nb/utils/       Date parsing, markdown, hashing utilities
 nb/models.py    Data models (Note, Todo, Attachment)
 nb/config.py    Configuration management
@@ -113,6 +114,7 @@ API keys are **never stored in config.yaml** (which may be committed to VCS). Th
 | `ANTHROPIC_API_KEY` | LLM (Claude, the only provider) | `nb summarize`, meeting notes after `nb record`, inbox summaries |
 | `DEEPGRAM_API_KEY` | Transcription | `nb transcribe` command |
 | `RAINDROP_API_KEY` | Inbox | `nb inbox` command |
+| `NB_CAPTURE_URL` / `NB_CAPTURE_TOKEN` | Phone capture Worker | `nb phone` (written by `nb phone deploy`) |
 
 **Example `.nb/.env` file**:
 ```
@@ -303,6 +305,22 @@ delete / skip); it re-reads the list after every action. The TUI (`nb/tui/todos.
 General in its Notebooks panel, groups rows by scope, and `m` moves a todo. Moving goes through
 `move_todo` / `move_todos_batch`, which also drop the old index rows.
 
+## Phone capture (`nb phone`, `nb/phone/`)
+
+A Cloudflare Worker + D1 inbox (`nb/phone/worker`, plain JS, `node --test` there) holding text
+sent from a PWA form on the phone; `nb` pulls it and decides what each item becomes
+(`nb/phone/items.py`: plain -> General todo, `@nb[/section]` -> that todo file via
+`match_destination`, `n:`/Note -> the capture day's daily, bare link -> clip). Details in
+`nb/phone/README.md`.
+
+- **Write first, then ack** (`nb/phone/pull.py`), with a claim row in the `phone_items` state table
+  per item, so overlapping pulls (tray + CLI) never write twice. Keep that order.
+- `maybe_pull` runs at the start of `nb todo` / `nb today`: throttled (10 min), bounded (~1 s,
+  fetch in a thread), silent, and it leaves links alone. Keep it stdlib-only and cheap:
+  `client.py` imports urllib inside `_request`.
+- `nb phone deploy` drives `npx wrangler@4` (its own login) with a generated config in
+  `.nb/phone/`; the token goes up via `--secrets-file` and is saved to the env file.
+- Tests never reach a real Worker: `conftest.py` clears `NB_CAPTURE_*` for every test.
 ## Audio Recording (`nb record`)
 
 **Where transcripts go** (`nb/cli/record.py`): `resolve_transcript_target(-n)` gives a

@@ -238,6 +238,10 @@ def todo(
 
     config = get_config()
 
+    from nb.cli.utils import pull_from_phone_quietly
+
+    pull_from_phone_quietly()
+
     # Handle view operations first (they don't list todos)
     if list_views:
         _list_todo_views(config)

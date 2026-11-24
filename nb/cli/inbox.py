@@ -242,9 +242,21 @@ def pull_items(
             config.inbox.default_notebook
         )
 
+    # Phone capture first (nb/phone): it needs no Raindrop account
+    from nb.cli.phone import print_pull_result
+    from nb.phone.pull import pull_phone_items
+
+    with console.status("Pulling from your phone..."):
+        phone_result = pull_phone_items()
+    if phone_result is not None:
+        console.print("[bold]Phone[/bold]")
+        print_pull_result(phone_result)
+
     try:
         client = RaindropClient()
     except RaindropAuthError as e:
+        if phone_result is not None and not collection:
+            return  # phone capture only; no Raindrop configured
         console.print(f"[red]Authentication error:[/red] {e}")
         console.print("[dim]Set RAINDROP_API_KEY environment variable[/dim]")
         raise SystemExit(1) from None

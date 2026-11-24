@@ -51,6 +51,9 @@ recorder = [
 mcp = [
     "fastmcp>=2.0.0",
 ]
+phone = [
+    "segno>=1.6",  # QR code for `nb phone link`
+]
 quickcapture = [
     "pystray>=0.19.0; sys_platform == 'win32'",
     "Pillow>=10.0.0; sys_platform == 'win32'",
@@ -64,6 +67,7 @@ all = [
     "fastmcp>=2.0.0",
     "pystray>=0.19.0; sys_platform == 'win32'",
     "Pillow>=10.0.0; sys_platform == 'win32'",
+    "segno>=1.6",
 ]
 dev = [
     "pytest>=7.0",

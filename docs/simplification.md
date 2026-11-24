@@ -247,13 +247,14 @@ Writes made through MCP keep the existing provenance and audit trail (`nb/mcp/pr
 
 ### Pieces
 
-- **Worker** (`worker/` in this repo, deployed with Cloudflare's CLI):
+- **Worker** (`nb/phone/worker/`, deployed by `nb phone deploy` through wrangler):
   - `GET /` — a small mobile web form, installable as a PWA. The manifest declares a **Web Share
     Target**, so on Android any app's share sheet can send text or a URL to it.
-  - `POST /items` — accepts `{text, kind?, target?}` from the form.
+  - `POST /items` — accepts `{id?, text, kind?}` from the form (targets are `@` in the text).
   - `GET /items?pending=1` — returns items not yet acknowledged (for `nb`).
   - `POST /items/ack` — `{ids: [...]}` marks items pulled.
-- **D1 table** `items(id TEXT PK, created_at, text, kind, target, acked_at)`. A table with an ack flag
+  - `GET /items` (recent, for the form) and `DELETE /items/<id>` (an unpulled item).
+- **D1 table** `items(id TEXT PK, created_at, text, kind, acked_at)`. A table with an ack flag
   is enough at this volume; no queue product needed. Acked rows are purged after 30 days.
 - **Auth**: one bearer token, stored as a Worker secret and in `notes_root/.nb/.env`
   (`NB_CAPTURE_TOKEN`). The form saves the token in localStorage after a one-time setup URL
@@ -476,10 +477,35 @@ Carried into later stages:
 - wijjit comes from PyPI (`>=0.1.3`, which has the `wijjit.testing` headless harness) instead of
   the vendored 0.1.0a0 wheel.
 
+## Stage 8 notes (done 2026-11-23, ahead of stage 7)
+
+- `nb/phone/`: the Worker (`worker/src`: API, form, manifest, service worker, PNG icons; Node
+  tests with `node --test`), `client` (urllib, imported lazily), `items` (the message syntax),
+  `pull` (`pull_phone_items`, `maybe_pull`), `deploy`. See `nb/phone/README.md`.
+- `nb phone deploy | link | pull | status`. Deploy runs `npx wrangler@4`: whoami, finds or creates
+  the D1 database, writes `.nb/phone/wrangler.json` (`main` points into the package), uploads the
+  token with `--secrets-file` and saves `NB_CAPTURE_URL` / `NB_CAPTURE_TOKEN` to the env file.
+  The table is created by the Worker on first use, so there is no schema step. `cf deploy` was
+  tried first: it delegates to wrangler and fails on Windows (`spawn EFTYPE`, cf 0.15).
+- `nb phone link` prints the `/#token=` link, a QR code (`segno`, the `phone` extra) and copies
+  it to the clipboard.
+- Idempotence: the `phone_items` state table; claim (atomic `INSERT OR IGNORE`), write, mark
+  done, then ack. Done items are only re-acked; stale claims (10 min) are retried; failed writes
+  drop the claim.
+- Notes go to the daily of the day they were sent (the Worker's UTC time, converted to local).
+  A failed clip becomes a "read <url>" todo in General, so nothing is lost.
+- Opportunistic pull (`pull_from_phone_quietly` in `nb todo` / `nb today`): every 10 min, the
+  fetch in a thread joined after ~1 s (DNS isn't covered by socket timeouts), links left for a full
+  pull. `nb inbox pull` pulls the phone first and no longer needs Raindrop when the phone is set
+  up. The tray app polls every 5 min (first after 20 s) and notifies.
+- `match_destination` (prefix/fuzzy `notebook[/section]`) moved from the todo TUI to
+  `nb.core.todo_scope`; phone `@targets` use it.
+- Verified locally with `wrangler dev` and a scratch `NB_NOTES_ROOT`: post, pull into General /
+  `work/todo.md` / the daily, clip, ack. Not yet deployed to a real account.
+
 ## Next
 
-The user wants **stage 8 (phone capture, the web form)** next, ahead of stage 7 (MCP); the two
-don't depend on each other. Confirm the order before starting.
+Stage 7 (MCP). Also: try `nb phone deploy` on the real account and the form on a phone.
 
 ## Later (ideas and deferred items)
 
@@ -493,7 +519,9 @@ don't depend on each other. Confirm the order before starting.
 - README and Sphinx docs are stale after stages 1–6.
 - `nb notebooks create/merge` still exist; decide whether `nb init` replaces them.
 - `nb history` isn't scoped to the context notebook.
-- Date parsing: "next monday" on a Monday returns today (predates this work).
+- Date parsing: "next monday" on a Monday returns today, and a bare weekday in `@due(friday)`
+  resolves to the past Friday (seen in a phone capture; predates this work).
+- Phone capture: the form could offer the notebook names for `@` (nb could post them on pull).
 
 ## Resolved
 

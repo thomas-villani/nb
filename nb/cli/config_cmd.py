@@ -161,6 +161,7 @@ def config_api_keys() -> None:
         ("ANTHROPIC_API_KEY", "LLM (Anthropic Claude)", "nb summarize, meeting notes"),
         ("DEEPGRAM_API_KEY", "Audio Transcription", "nb transcribe"),
         ("RAINDROP_API_KEY", "Inbox Integration", "nb inbox"),
+        ("NB_CAPTURE_TOKEN", "Phone capture (set by nb phone deploy)", "nb phone"),
     ]
 
     console.print("\n[bold]API Keys[/bold]\n")

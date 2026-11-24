@@ -10,6 +10,8 @@ Threading model (Windows):
   its menu callbacks also just enqueue requests.
 * The actual capture (file write + index upsert) runs on a short-lived
   worker thread so the UI stays responsive.
+* Another daemon thread pulls phone captures (nb.phone) every PHONE_POLL_SECONDS,
+  when phone capture is set up.
 """
 
 from __future__ import annotations
@@ -21,6 +23,9 @@ from typing import TYPE_CHECKING, Any
 
 from nb.quickcapture.capture import capture_text, list_locations
 from nb.quickcapture.hotkey import listen, parse_hotkey
+
+PHONE_POLL_SECONDS = 300
+PHONE_FIRST_POLL_SECONDS = 20  # soon after login, once the network is up
 
 if TYPE_CHECKING:
     import tkinter as tk
@@ -69,6 +74,9 @@ class QuickCaptureApp:
             return False
 
         self.tray_enabled = self._start_tray()
+        threading.Thread(
+            target=self._poll_phone, name="nb-quickcapture-phone", daemon=True
+        ).start()
         if on_ready is not None:
             on_ready()
 
@@ -94,6 +102,29 @@ class QuickCaptureApp:
             self.startup_error = str(exc)
             self._hotkey_ready.set()
             self._queue.put("quit")
+
+    # -------------------------------------------------------------- phone #
+    def _poll_phone(self) -> None:
+        """Pull phone captures now and then; quiet unless something came in."""
+        wait = PHONE_FIRST_POLL_SECONDS
+        while not self._stop.wait(wait):
+            wait = PHONE_POLL_SECONDS
+            try:
+                from nb.phone.pull import pull_phone_items
+
+                result = pull_phone_items()
+            except Exception:
+                continue
+            if result is None:
+                return  # not set up (nb phone deploy); nothing to poll
+            if result.written:
+                lines = [what for _, what in result.written[:3]]
+                more = len(result.written) - len(lines)
+                if more > 0:
+                    lines.append(f"... and {more} more")
+                self._notify("From your phone", "\n".join(lines))
+            elif result.failed:
+                self._notify("Phone capture", f"{len(result.failed)} item(s) failed")
 
     # --------------------------------------------------------------- tray #
     def _start_tray(self) -> bool:

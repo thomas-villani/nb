@@ -173,7 +173,12 @@ def run_interactive_todos(
         exclude_notebooks: Notebooks to exclude from All.
 
     """
-    from nb.core.todo_scope import plan_groups, todo_file_for, todo_section
+    from nb.core.todo_scope import (
+        match_destination,
+        plan_groups,
+        todo_file_for,
+        todo_section,
+    )
     from nb.core.todos import get_inbox_path, move_todo
 
     initial_notebook = notebooks[0] if notebooks and len(notebooks) == 1 else "All"
@@ -680,20 +685,6 @@ def run_interactive_todos(
 
     # --- Move (triage) ---
 
-    def resolve_destination(text: str) -> tuple[str, str | None] | None:
-        """'notebook[/section]' -> (notebook, section); the notebook may be a prefix
-        or fuzzy match when that names exactly one."""
-        from nb.core.context import split_notebook_ref
-        from nb.utils.fuzzy import get_fuzzy_matches
-
-        name, section = split_notebook_ref(text)
-        names = get_config().notebook_names()
-        if name in names:
-            return name, section
-        prefixed = [n for n in names if n.lower().startswith(name.lower())]
-        matches = prefixed or get_fuzzy_matches(name, names)
-        return (matches[0], section) if len(matches) == 1 else None
-
     @app.on_key("m")
     def move_selected(event):
         """Move the selected todo to a notebook or notebook/section's todo file."""
@@ -709,7 +700,7 @@ def run_interactive_todos(
             if not text.strip():
                 app.state["message"] = "No destination entered"
                 return
-            dest = resolve_destination(text.strip())
+            dest = match_destination(text.strip())
             if dest is None:
                 app.state["message"] = f"No single notebook matches '{text.strip()}'"
                 return

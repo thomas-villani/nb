@@ -344,3 +344,11 @@ def get_todo_id(cli_runner: CliRunner) -> Callable[[str], str | None]:
         return None
 
     return _get_id
+
+
+@pytest.fixture(autouse=True)
+def _no_phone_capture(monkeypatch):
+    """Never reach a real phone capture Worker from tests (nb.phone), even when the
+    shell has NB_CAPTURE_URL / NB_CAPTURE_TOKEN set; tests that need them set them."""
+    monkeypatch.delenv("NB_CAPTURE_URL", raising=False)
+    monkeypatch.delenv("NB_CAPTURE_TOKEN", raising=False)

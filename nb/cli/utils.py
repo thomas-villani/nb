@@ -635,3 +635,26 @@ def resolve_cli_context(notebook: str | None = None) -> NotebookContext:
         )
         raise SystemExit(1)
     return ctx
+
+
+def pull_from_phone_quietly() -> None:
+    """The opportunistic phone pull at the start of `nb todo` / `nb today`: throttled,
+    bounded to about a second, silent unless something came in (see nb.phone.pull)."""
+    try:
+        from nb.phone.pull import maybe_pull
+
+        result = maybe_pull()
+    except Exception:
+        return
+    if result is None:
+        return
+    n = len(result.written)
+    if n:
+        console.print(
+            f"[dim]Pulled {n} item{'s' if n != 1 else ''} from your phone.[/dim]"
+        )
+    if result.deferred:
+        console.print(
+            f"[dim]{result.deferred} link{'s' if result.deferred != 1 else ''} from your "
+            "phone to clip: nb phone pull[/dim]"
+        )

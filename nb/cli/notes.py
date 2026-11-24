@@ -145,6 +145,9 @@ def today(ctx: click.Context, notebook: str | None, all_notebooks: bool) -> None
       nb today --all     # Every notebook's daily for today
       nb -s today        # Print instead of opening the editor
     """
+    from nb.cli.utils import pull_from_phone_quietly
+
+    pull_from_phone_quietly()
     _open_daily(ctx, date.today(), notebook, all_notebooks)
 
 

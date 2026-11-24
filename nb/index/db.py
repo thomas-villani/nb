@@ -168,6 +168,16 @@ CREATE TABLE IF NOT EXISTS note_views (
 );
 CREATE INDEX IF NOT EXISTS idx_note_views_path ON note_views(note_path);
 CREATE INDEX IF NOT EXISTS idx_note_views_time ON note_views(viewed_at);
+
+-- Items pulled from the phone capture Worker (nb.core.phone). A row is claimed before
+-- the item is written and marked done after, so overlapping pulls (tray + CLI) don't
+-- write an item twice and an item written but not yet acked isn't written again.
+CREATE TABLE IF NOT EXISTS phone_items (
+    id TEXT PRIMARY KEY,           -- Worker item ID
+    claimed_at TEXT NOT NULL,
+    done_at TEXT,                  -- NULL while being written
+    result TEXT                    -- what it became, e.g. "todo: General"
+);
 """
 
 # Dropped on reset/rebuild, children first. Includes tables from older schemas.

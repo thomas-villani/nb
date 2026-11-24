@@ -147,6 +147,27 @@ def todo_file_for(notebook: str, section: str | None, create: bool = True) -> Pa
     return path
 
 
+def match_destination(text: str) -> tuple[str, str | None] | None:
+    """'notebook[/section]' -> (notebook, section), without prompting. The notebook may
+    be a prefix or fuzzy match when that names exactly one; else None. Used by the todo
+    TUI's move and by phone capture's `@notebook`."""
+    from nb.core.context import split_notebook_ref
+    from nb.utils.fuzzy import get_fuzzy_matches
+
+    name, section = split_notebook_ref(text)
+    if not name:
+        return None
+    names = get_config().notebook_names()
+    if name in names:
+        return name, section
+    lowered = {n.lower(): n for n in names}
+    if name.lower() in lowered:
+        return lowered[name.lower()], section
+    prefixed = [n for n in names if n.lower().startswith(name.lower())]
+    matches = prefixed or get_fuzzy_matches(name, names)
+    return (matches[0], section) if len(matches) == 1 else None
+
+
 @dataclass(frozen=True)
 class AddTarget:
     """Where `nb todo add` writes: the general list, a daily, or a todo file."""

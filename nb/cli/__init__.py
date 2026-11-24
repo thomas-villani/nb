@@ -53,6 +53,7 @@ LAZY_COMMANDS: dict[str, tuple[str, str]] = {
     "git": ("nb.cli.git", "register_git_commands"),
     "inbox": ("nb.cli.inbox", "register_inbox_commands"),
     "notebooks": ("nb.cli.notebooks", "register_notebook_commands"),
+    "phone": ("nb.cli.phone", "register_phone_commands"),
     **dict.fromkeys(
         ("init", "add", "remove"), ("nb.cli.project", "register_project_commands")
     ),
