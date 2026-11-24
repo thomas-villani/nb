@@ -527,7 +527,9 @@ Carried into later stages:
 
 ## Next
 
-- Try the MCP server from Claude Code in a project (`claude mcp add nb -- nb-mcp`).
+- Release as 1.0: version, docs overhaul and migration are planned in `docs/release-1.0.md`.
+- Try the MCP server from Claude Code in a project, with the venv's `nb-mcp` (the one on PATH
+  is the installed 0.8.2).
 - The "Later" list below.
 
 ## Later (ideas and deferred items)
