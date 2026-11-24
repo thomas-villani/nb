@@ -1461,7 +1461,7 @@ requires-dist = [
     { name = "types-pyperclip", marker = "extra == 'dev'", specifier = ">=1.9.0.20250801" },
     { name = "types-python-dateutil", marker = "extra == 'dev'", specifier = ">=2.9.0.20251115" },
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.12.20250915" },
-    { name = "wijjit", path = "wheels/wijjit-0.1.0a0-py3-none-any.whl" },
+    { name = "wijjit", specifier = ">=0.1.3" },
 ]
 provides-extras = ["recorder", "mcp", "quickcapture", "all", "dev", "docs"]
 
@@ -3284,44 +3284,21 @@ wheels = [
 
 [[package]]
 name = "wijjit"
-version = "0.1.0a0"
-source = { path = "wheels/wijjit-0.1.0a0-py3-none-any.whl" }
+version = "0.1.3"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jinja2" },
     { name = "prompt-toolkit" },
+    { name = "pygments" },
     { name = "pyperclip" },
     { name = "rich" },
     { name = "tinycss2" },
     { name = "wcwidth" },
 ]
+sdist = { url = "https://files.pythonhosted.org/packages/d0/11/73860b225171527de59e15a1ff9056b7660de1a3f86fb707dec5c137a6b8/wijjit-0.1.3.tar.gz", hash = "sha256:96f9e4a632de7ff438f4322e6a65bf43b8970d474caaa1abe8997cd8f64f8d30", size = 1231799, upload-time = "2026-10-07T16:33:00.719Z" }
 wheels = [
-    { filename = "wijjit-0.1.0a0-py3-none-any.whl", hash = "sha256:879436d5b0e673805c859134cb607b0bbde1cb87b8e0c1c74b53e6e9c2a82a92" },
+    { url = "https://files.pythonhosted.org/packages/b7/a8/9c6023155c44b2b22dd35411612a622d38846cc481dc00616cbc75f8ee61/wijjit-0.1.3-py3-none-any.whl", hash = "sha256:24cac527db1806a6b5ec4691b0921ce8d2fcc9700c120bdfdf9d384045d7a883", size = 692912, upload-time = "2026-10-07T16:32:59.035Z" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "black", marker = "extra == 'dev'", specifier = ">=25.9.0" },
-    { name = "jinja2", specifier = ">=3.1.6" },
-    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.18.2" },
-    { name = "myst-parser", marker = "extra == 'dev'", specifier = ">=2.0.0" },
-    { name = "pillow", marker = "extra == 'images'", specifier = ">=12.0.0" },
-    { name = "prompt-toolkit", specifier = ">=3.0.52" },
-    { name = "pyperclip", specifier = ">=1.11.0" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.4.2" },
-    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23.0" },
-    { name = "pytest-benchmark", marker = "extra == 'dev'", specifier = ">=5.1.0" },
-    { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=6.0.0" },
-    { name = "rich", specifier = ">=14.2.0" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.14.2" },
-    { name = "sphinx", marker = "extra == 'dev'", specifier = ">=8.2.3" },
-    { name = "sphinx-copybutton", marker = "extra == 'dev'", specifier = ">=0.5.2" },
-    { name = "sphinx-rtd-theme", marker = "extra == 'dev'", specifier = ">=3.0.2" },
-    { name = "sphinx-tabs", marker = "extra == 'dev'", specifier = ">=3.4.7" },
-    { name = "syrupy", marker = "extra == 'dev'", specifier = ">=4.0.0" },
-    { name = "tinycss2", specifier = ">=1.5.0" },
-    { name = "wcwidth", specifier = ">=0.2.14" },
-]
-provides-extras = ["dev", "images"]
 
 [[package]]
 name = "win-unicode-console"

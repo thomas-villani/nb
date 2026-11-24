@@ -211,6 +211,19 @@ def from_json(json_path: Path) -> LoadedTranscript:
     )
 
 
+def _trim_blank_lines(text: str) -> str:
+    """TEXT without blank lines at the start and end, and without trailing spaces
+    on its last line; everything else (indentation, inner blank lines) is kept."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if lines:
+        lines[-1] = lines[-1].rstrip()
+    return "\n".join(lines)
+
+
 def to_markdown(
     result: TranscriptResult,
     output_path: Path,
@@ -263,11 +276,13 @@ def to_markdown(
     lines.append("---")
     lines.append("")
 
-    # User notes section (typed during recording)
-    if user_notes and user_notes.strip():
+    # User notes section (typed during recording), verbatim: only blank lines at
+    # the start and end are dropped, so indentation and inner spacing survive
+    notes = _trim_blank_lines(user_notes) if user_notes else ""
+    if notes:
         lines.append("## Notes")
         lines.append("")
-        lines.append(user_notes.strip())
+        lines.append(notes)
         lines.append("")
 
     # LLM-generated meeting summary
@@ -278,7 +293,7 @@ def to_markdown(
         lines.append("")
 
     # Transcript section (add heading when notes/summary are present)
-    if user_notes or meeting_summary:
+    if notes or (meeting_summary and meeting_summary.strip()):
         lines.append("## Transcript")
         lines.append("")
 

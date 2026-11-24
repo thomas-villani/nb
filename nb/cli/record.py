@@ -297,6 +297,7 @@ def record_start(
             mode_str=mode_str,
             timeout_seconds=timeout_seconds,
             details=details,
+            notes_path=_notes_path(output_path),
         )
     except ImportError:
         # Wijjit not available — print the details and show a simple spinner
@@ -1186,6 +1187,23 @@ def _indexed_note_stems() -> set[str]:
     return {Path(r["path"]).stem for r in rows}
 
 
+def _notes_path(recording: Path) -> Path:
+    """The notes typed during a recording, next to its audio and JSON:
+    `.nb/recordings/<id>.notes.md` (hidden dir, so never indexed as a note)."""
+    return recording.with_name(f"{recording.stem}.notes.md")
+
+
+def _load_notes(recording_id: str) -> str | None:
+    """Notes saved for RECORDING_ID, if any, so `record transcribe`/`recover` (and a
+    retry after a failed upload) keep what was typed."""
+    path = _notes_path(get_config().nb_dir / "recordings" / f"{recording_id}.wav")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    return text if text.strip() else None
+
+
 def _get_pending_recordings(recordings_dir: Path) -> list[Path]:
     """Get recordings that haven't been transcribed yet."""
     if not recordings_dir.exists():
@@ -1329,6 +1347,8 @@ def _write_transcript_note(
 
     title = _transcript_title(recording_id, dictation)
     md_path = target.note_path(recording_id)
+    if user_notes is None:
+        user_notes = _load_notes(recording_id)
 
     # Generate meeting notes with LLM if requested
     meeting_summary = None

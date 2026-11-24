@@ -26,7 +26,7 @@ dependencies = [
     "httpx>=0.27.0", # web clipping, Raindrop, Anthropic API
     "all2md[all,ocr,pdf_layout]>=1.4.0",
     "pyperclip>=1.11.0",
-    "wijjit",
+    "wijjit>=0.1.3",
     "gitpython>=3.1.0",  # Git integration for version control
     "python-dotenv>=1.0.0",  # Load API keys from .env file
     "pathspec>=0.12.1",
@@ -107,7 +107,6 @@ exclude_lines = [
 
 [tool.uv.sources]
 localvectordb = { path = "wheels/localvectordb-0.1.0rc1-py3-none-any.whl" }
-wijjit = { path = "wheels/wijjit-0.1.0a0-py3-none-any.whl" }
 
 
 [tool.bumpversion]

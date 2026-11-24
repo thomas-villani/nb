@@ -52,9 +52,14 @@ def app(mock_config: Config, tmp_path, monkeypatch):
         a = captured["app"]
         view = a.views["main"].view_func()
         a.rows = lambda: [o["label"].strip() for o in view["data"]()["todo_options"]]
-        a.press = lambda key: a._key_handler_registrations[key].callback(
-            SimpleNamespace(key=key)
-        )
+
+        def press(key):
+            # private, and a list of handlers per key since wijjit 0.1.3
+            regs = a._key_handler_registrations[key]
+            for reg in regs if isinstance(regs, list) else [regs]:
+                reg.callback(SimpleNamespace(key=key))
+
+        a.press = press
         return a
 
     return start

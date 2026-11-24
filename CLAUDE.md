@@ -6,8 +6,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 # Install dependencies
-uv sync              # Production dependencies
-uv sync --dev        # Include dev tools (pytest, ruff, black, mypy)
+uv sync              # Production dependencies only
+uv sync --all-extras # Everything: recorder, mcp, quickcapture, dev tools, docs
+                     # (these are extras, not dependency groups: `--dev` installs none
+                     # of them and uninstalls the ones present)
 
 # Run tests
 .venv/Scripts/python.exe -m pytest        # All tests
@@ -311,6 +313,15 @@ ask before uploading. All four write through `_write_transcript_note`. The note 
 `<target dir>/<recording id>.md`; audio and JSON stay in `.nb/recordings/`. `nb transcribe` takes
 any format Deepgram reads (audio or video), dates the note by the file's mtime, never overwrites
 (`-2`, `-3`), and summarizes by default like `nb record`.
+
+**Recording screen** (`nb/tui/recording.py`, `RecordingScreen`): timer, live mic/system meters
+(`RecordingSession.live_levels()`, which only peeks at the newest buffered chunk; never do audio
+math under `_buffer_lock`), a "no signal" warning, the setup details, and the notes box (autofocused,
+Ctrl+S stops). Notes are saved while typing to `.nb/recordings/<id>.notes.md`, and
+`_write_transcript_note` reads that file when it isn't handed notes, so `record transcribe`,
+`recover` and a retry after a failed upload keep them. They go into the note verbatim (only blank
+lines at the ends are trimmed). Test the screen headlessly with `wijjit.testing.WijjitHarness`
+(`tests/test_recording_widget.py`); anything printed before the screen opens is hidden behind it.
 
 `nb/recorder/audio.py` captures the mic and system audio into a stereo WAV
 (**left = mic, right = system audio**), which `nb record start` then sends to Deepgram.
