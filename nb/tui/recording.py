@@ -32,6 +32,7 @@ def run_recording_widget(
     name: str,
     mode_str: str,
     timeout_seconds: int | None,
+    details: list[tuple[str, str]] | None = None,
 ) -> str:
     """Run the interactive recording widget.
 
@@ -42,6 +43,8 @@ def run_recording_widget(
         name: Recording name for display.
         mode_str: Recording mode description (e.g., "mic + system").
         timeout_seconds: Auto-stop after this many seconds, or None for no limit.
+        details: Setup lines shown under the timer, as (text, level) with level
+            "" (dim), "warn" or "error": system audio source, output, transcript target.
 
     Returns:
         User-typed notes from the textarea.
@@ -104,6 +107,7 @@ def run_recording_widget(
                 "remaining": app.state.get("remaining", ""),
                 "has_timeout": has_timeout,
                 "message": app.state.get("message", ""),
+                "details": [{"text": t, "level": lvl} for t, lvl in details or []],
             }
 
         return {
@@ -119,6 +123,20 @@ def run_recording_widget(
       {% endif %}
       {% text dim=true %}({{ mode }}){% endtext %}
     {% endhstack %}
+
+    {% if details %}
+      {% vstack spacing=0 %}
+        {% for d in details %}
+          {% if d.level == "error" %}
+            {% text color="red" %}{{ d.text }}{% endtext %}
+          {% elif d.level == "warn" %}
+            {% text color="yellow" %}{{ d.text }}{% endtext %}
+          {% else %}
+            {% text dim=true %}{{ d.text }}{% endtext %}
+          {% endif %}
+        {% endfor %}
+      {% endvstack %}
+    {% endif %}
 
     {% textarea id="user_notes" height=8 width=80 wrap=true placeholder="Type meeting notes here..." %}{% endtextarea %}
 

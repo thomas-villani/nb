@@ -77,6 +77,23 @@ class TestTarget:
         t = record.ask_transcript_target()
         assert (t.notebook, t.section) == ("repo", "calls")
 
+    def test_ask_prompt_text_renders(self, repo, monkeypatch):
+        """The real Prompt.ask renders its text as markup: "[/section]" must be
+        escaped, or it raises MarkupError (only typed input is faked here)."""
+        from rich.prompt import Prompt
+
+        seen = []
+
+        def fake_input(console, prompt, password, stream=None):
+            seen.append(str(prompt))
+            return "repo/calls"
+
+        monkeypatch.setattr(record, "_can_prompt", lambda: True)
+        monkeypatch.setattr(Prompt, "get_input", staticmethod(fake_input))
+        t = record.ask_transcript_target()
+        assert (t.notebook, t.section) == ("repo", "calls")
+        assert "notebook[/section]" in seen[0]
+
 
 class TestTranscribe:
     def test_mp3_lands_in_cwd_section_dated_by_file(

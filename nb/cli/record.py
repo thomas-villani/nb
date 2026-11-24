@@ -256,34 +256,35 @@ def record_start(
     # Calculate timeout in seconds (0 means no timeout)
     timeout_seconds = duration * 60 if duration > 0 else None
 
-    console.print(f"[green]Recording started:[/green] {name}")
-    console.print(f"    Mode: {mode_str}")
+    # Setup details, shown inside the recording widget (lines printed before it
+    # starts are hidden behind it); (text, level) with level "", "warn" or "error".
+    details: list[tuple[str, str]] = []
     if mode in (RecordingMode.BOTH, RecordingMode.SYSTEM_ONLY):
         if session.loopback_method == "wasapi-loopback":
-            console.print(
-                f"    System audio: {session.loopback_name} [dim](WASAPI loopback)[/dim]"
+            details.append(
+                (f"System audio: {session.loopback_name} (WASAPI loopback)", "")
             )
         elif session.loopback_method == "stereo-mix":
-            console.print(
-                f"    System audio: {session.loopback_name} [dim](Stereo Mix)[/dim]"
-            )
-            console.print(
-                "    [yellow]Warning:[/yellow] Stereo Mix only captures the onboard "
-                "audio chip. If playback is on headphones or a USB/Bluetooth device, "
-                "participants will not be recorded."
+            details.append((f"System audio: {session.loopback_name} (Stereo Mix)", ""))
+            details.append(
+                (
+                    "Warning: Stereo Mix only captures the onboard audio chip. If "
+                    "playback is on headphones or a USB/Bluetooth device, participants "
+                    "will not be recorded.",
+                    "warn",
+                )
             )
         else:
-            console.print(
-                "    [red]System audio: NOT being captured[/red] "
-                "[dim](other participants will be missing)[/dim]"
+            details.append(
+                (
+                    "System audio: NOT being captured (other participants will be missing)",
+                    "error",
+                )
             )
-    console.print(f"    Output: {output_path.name}")
+    details.append((f"Output: {output_path.name}", ""))
     if not audio_only:
         where = target.label if target else "you'll be asked when it stops"
-        console.print(f"    Transcript: {where}")
-    if timeout_seconds:
-        console.print(f"    Auto-stop: {duration} min")
-    console.print()
+        details.append((f"Transcript: {where}", ""))
 
     # Try to use interactive Wijjit widget, fall back to simple spinner
     user_notes = ""
@@ -295,9 +296,22 @@ def record_start(
             name=name,
             mode_str=mode_str,
             timeout_seconds=timeout_seconds,
+            details=details,
         )
     except ImportError:
-        # Wijjit not available — fall back to simple spinner
+        # Wijjit not available — print the details and show a simple spinner
+        from rich.markup import escape
+
+        styles = {"": "", "warn": "yellow", "error": "red"}
+        console.print(f"[green]Recording started:[/green] {escape(name)}")
+        console.print(f"    Mode: {mode_str}")
+        for text, level in details:
+            style = styles[level]
+            line = f"[{style}]{escape(text)}[/{style}]" if style else escape(text)
+            console.print(f"    {line}")
+        if timeout_seconds:
+            console.print(f"    Auto-stop: {duration} min")
+        console.print()
         user_notes = _recording_spinner_fallback(session, timeout_seconds)
 
     # Stop recording
@@ -1262,6 +1276,7 @@ def _can_prompt() -> bool:
 def ask_transcript_target() -> TranscriptTarget:
     """Ask which notebook[/section] gets the transcript; Enter takes the default
     notebook. Without a terminal (scripts, tests) the default is used silently."""
+    from rich.markup import escape
     from rich.prompt import Prompt
 
     from nb.cli.utils import resolve_notebook
@@ -1276,7 +1291,7 @@ def ask_transcript_target() -> TranscriptTarget:
     console.print(f"[dim]Notebooks: {', '.join(names)}[/dim]")
     while True:
         answer = Prompt.ask(
-            "Save the transcript to (notebook[/section])", default=default
+            escape("Save the transcript to (notebook[/section])"), default=default
         ).strip()
         name, section = split_notebook_ref(answer or default)
         try:
