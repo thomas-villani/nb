@@ -30,7 +30,8 @@ uv sync --all-extras # Everything: recorder, mcp, quickcapture, dev tools, docs
 > loading), 2 (notebook model: `.nb.toml`, `nb init/add/remove`, context resolution),
 > 3 (flat per-notebook dailies, `nb week`, carry-over), 4 (scoped `nb todo`, context-aware
 > `todo add`, `nb todo triage`, no `todo_exclude`), 5 (the staged `nb open` resolver) and 6
-> (transcripts routed to the context notebook) are done; MCP and phone capture are next.
+> (transcripts routed to the context notebook) are done. Next: stage 8 (phone capture, the web
+> form), which the user wants before stage 7 (MCP); see "Next" and "Later" in that doc.
 
 ## Architecture
 

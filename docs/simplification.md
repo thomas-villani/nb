@@ -466,6 +466,35 @@ Carried into later stages:
 - There is no tray entry point for recording, so "started from the tray" is covered by the
   prompt.
 
+### Follow-up (2026-11-23)
+
+- Fixed a crash when the transcript prompt appeared: Rich parsed "notebook[/section]" as markup.
+- The recording screen was reworked (`RecordingScreen`): the title shows the recording's name, plus live
+  mic/system meters with a "no signal" warning, the setup details, an autofocused notes box, and Ctrl+S to stop.
+  Notes are saved while typing to `.nb/recordings/<id>.notes.md` and go into the note verbatim;
+  `record transcribe` / `recover` read them back, so a failed upload no longer loses them.
+- wijjit comes from PyPI (`>=0.1.3`, which has the `wijjit.testing` headless harness) instead of
+  the vendored 0.1.0a0 wheel.
+
+## Next
+
+The user wants **stage 8 (phone capture, the web form)** next, ahead of stage 7 (MCP); the two
+don't depend on each other. Confirm the order before starting.
+
+## Later (ideas and deferred items)
+
+- **Meeting notes from notes + transcript**: pass the notes typed during a recording to
+  `generate_meeting_notes` along with the transcript, so the summary follows what the user
+  thought mattered.
+- **Speaker names**: let the user list the meeting's attendees (at start, or after), have the
+  model assign them to Deepgram's speaker numbers from the transcript, and when it can't, let
+  the user assign them by listening to a short sample of each speaker. Ambitious; check for
+  simpler diarization or naming options first. (`-s 0:Alice,1:Bob` and `-a` exist today.)
+- README and Sphinx docs are stale after stages 1–6.
+- `nb notebooks create/merge` still exist; decide whether `nb init` replaces them.
+- `nb history` isn't scoped to the context notebook.
+- Date parsing: "next monday" on a Monday returns today (predates this work).
+
 ## Resolved
 
 - `nb todo add` inside a project goes to the project; the general list is for context-free adds
