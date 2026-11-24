@@ -52,9 +52,11 @@ nb/config.py    Configuration management
 **Key principle**: Markdown files are the source of truth. The SQLite database (`notes_root/.nb/index.db`) is a cache that can be rebuilt anytime with `nb index --force`.
 
 **Schema** (`nb/index/db.py`): one flat schema, no migration chain. `CACHE_SCHEMA` tables are
-derived from files; `STATE_SCHEMA` tables (`inbox_items` = Raindrop clip history, `note_views`)
-are not. When `SCHEMA_VERSION` changes, `init_db` drops only the cache tables, so bump it
-freely, but never put non-derivable data in a cache table or drop a state table.
+derived from files; `STATE_SCHEMA` tables (`inbox_items` = Raindrop clip history, `note_views`,
+`phone_items`) are not. When `SCHEMA_VERSION` changes, `init_db` drops only the cache tables, so bump it
+freely, but never put non-derivable data in a cache table or drop a state table. `STATE_SCHEMA` is
+applied on every open (all `IF NOT EXISTS`), so a new state table needs no version bump; tests start
+from fresh databases, so they won't catch a table missing from an existing index.
 
 ## Key Patterns
 
