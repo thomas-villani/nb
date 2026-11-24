@@ -16,7 +16,9 @@ from typing import TYPE_CHECKING
 
 from nb.config import Config
 
-from .tools_memory import MemoryContext, register_memory_tools
+from .tools_memory import MemoryContext, ensure_memory_notebook
+
+__all__ = ["create_server", "ensure_memory_notebook", "main", "run_server"]
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
@@ -44,25 +46,15 @@ def resolve_memory_notebook(config: Config, override: str | None = None) -> str:
 
 
 def resolve_profile(config: Config, override: str | None = None) -> str:
-    """Resolve the tool profile (override -> NB_MCP_PROFILE -> config)."""
+    """Resolve the tool profile (override -> NB_MCP_PROFILE -> config): full | memory."""
     if override:
         return override
-    return os.environ.get("NB_MCP_PROFILE") or config.mcp.profile or "memory"
+    return os.environ.get("NB_MCP_PROFILE") or config.mcp.profile or "full"
 
 
 def resolve_client() -> str:
     """Identify the connecting client for provenance (env, else 'unknown')."""
     return os.environ.get("NB_MCP_CLIENT") or "unknown"
-
-
-def ensure_memory_notebook(name: str) -> None:
-    """Ensure the memory notebook exists, creating it if absent."""
-    from nb.config import add_notebook, get_config
-
-    config = get_config()
-    if config.get_notebook(name) is None:
-        add_notebook(name)
-        _eprint(f"[nb-mcp] Created memory notebook '{name}'.")
 
 
 def build_context(
@@ -73,10 +65,9 @@ def build_context(
     from nb.config import get_config
 
     config = get_config()
-    nb_name = resolve_memory_notebook(config, memory_notebook)
-    ensure_memory_notebook(nb_name)
-    # Reload so the context sees the freshly-registered notebook.
-    config = get_config()
+    nb_name = resolve_memory_notebook(
+        config, memory_notebook
+    )  # created on first remember
 
     return MemoryContext(
         config=config,
@@ -105,25 +96,15 @@ def create_server(
 
     from nb.config import get_config
 
+    from .register import INSTRUCTIONS, register_tools
+
     config = get_config()
     resolved_profile = resolve_profile(config, profile)
-    if resolved_profile == "full":
-        _eprint(
-            "[nb-mcp] Profile 'full' (power tier) is not available yet; "
-            "serving the memory tier only."
-        )
-
     ctx = build_context(memory_notebook=memory_notebook, profile=profile)
+    ctx.profile = resolved_profile
 
-    mcp = FastMCP(
-        name="nb-memory",
-        instructions=(
-            "Personal notes/memory for the user, backed by local markdown files. "
-            "Use `recall` to look up what the user has told you before, and "
-            "`remember` to store durable facts and preferences."
-        ),
-    )
-    register_memory_tools(mcp, ctx)
+    mcp = FastMCP(name="nb", instructions=INSTRUCTIONS)
+    ctx.tools = register_tools(mcp, ctx, resolved_profile)
     return mcp, ctx
 
 
@@ -138,11 +119,14 @@ def run_server(
         _eprint(str(e))
         raise SystemExit(1) from e
 
+    from nb.core.context import resolve_context
+
+    here = resolve_context()
     _eprint(
-        f"[nb-mcp] Serving memory notebook '{ctx.memory_notebook}' "
-        f"from {ctx.notes_root} (stdio)."
+        f"[nb-mcp] {len(ctx.tools)} tools ({ctx.profile} profile), notes in {ctx.notes_root}; "
+        f"notebook here: {here.label if here else 'none'} (stdio)."
     )
-    mcp.run(transport="stdio")
+    mcp.run(transport="stdio", show_banner=False)
 
 
 def _missing_mcp_error() -> RuntimeError:
@@ -158,7 +142,7 @@ def main(argv: list[str] | None = None) -> None:
     """Console-script entry point (``nb-mcp``)."""
     parser = argparse.ArgumentParser(
         prog="nb-mcp",
-        description="Serve nb notes as MCP memory over stdio.",
+        description="Serve nb notes, todos and meetings to MCP clients over stdio.",
     )
     parser.add_argument(
         "--memory-notebook",
@@ -171,7 +155,7 @@ def main(argv: list[str] | None = None) -> None:
         dest="profile",
         choices=["memory", "full"],
         default=None,
-        help="Tool profile (default: memory).",
+        help="full (default): every tool; memory: read tools plus remember.",
     )
     args = parser.parse_args(argv)
     run_server(memory_notebook=args.memory_notebook, profile=args.profile)

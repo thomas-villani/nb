@@ -1,7 +1,7 @@
-"""Memory-tier MCP tools: recall, remember, list_notebooks, read_note.
+"""The server context and the memory tools: remember, list_notebooks, read_note.
 
-Thin adapters over ``nb.core`` / ``nb.index`` — no business logic is duplicated
-here. See etc/mcp-memory-spec.md §5.1.
+`read_note` backs the `read` tool; the rest of the tool set is in `tools.py`, and the
+registration (per profile) in `register.py`.
 """
 
 from __future__ import annotations
@@ -16,6 +16,21 @@ from nb.config.models import Config
 from . import audit, provenance
 
 
+def ensure_memory_notebook(name: str) -> None:
+    """Register the memory notebook if it isn't yet (on the first `remember`, not at
+    server start, so a server that never remembers anything adds nothing to the config).
+    """
+    import sys
+
+    from nb.config import add_notebook, get_config
+
+    if get_config().get_notebook(name) is None:
+        add_notebook(name)
+        print(
+            f"[nb-mcp] Created memory notebook '{name}'.", file=sys.stderr, flush=True
+        )
+
+
 @dataclass
 class MemoryContext:
     """Resolved server settings shared by all memory tools."""
@@ -28,6 +43,8 @@ class MemoryContext:
     log_writes: bool = True
     client: str = "unknown"
     session: str = field(default_factory=lambda: uuid.uuid4().hex[:6])
+    profile: str = "full"
+    tools: list[str] = field(default_factory=list)  # registered tool names
 
     @property
     def notes_root(self) -> Path:
@@ -38,58 +55,6 @@ class MemoryContext:
         if not self.readable_notebooks:
             return True
         return notebook in self.readable_notebooks
-
-
-# --------------------------------------------------------------------------- #
-# recall
-# --------------------------------------------------------------------------- #
-def recall(
-    ctx: MemoryContext,
-    query: str,
-    scope: str | None = None,
-    limit: int | None = None,
-    since: str | None = None,
-) -> str:
-    """Search the notes store and return ranked passages with citations."""
-    from nb.index.search import get_search
-
-    limit = limit or ctx.default_limit
-    limit = max(1, min(int(limit), 20))
-
-    if scope and not ctx.is_readable(scope):
-        return f"Notebook '{scope}' is not readable by this server."
-
-    filters = {"notebook": scope} if scope else None
-    # Fetch extra when an allowlist may trim results post-hoc.
-    fetch_k = limit if not ctx.readable_notebooks else max(limit * 3, 30)
-
-    results = get_search().search(
-        query,
-        k=fetch_k,
-        filters=filters,
-        date_start=since,
-        recency_boost=ctx.recency_boost,
-        snippet_tokens=64,  # longer passages are more useful to an agent
-    )
-
-    if ctx.readable_notebooks:
-        results = [r for r in results if ctx.is_readable(r.notebook)]
-    results = results[:limit]
-
-    if not results:
-        return f"No memories found for: {query!r}"
-
-    lines: list[str] = []
-    for i, r in enumerate(results, start=1):
-        title = r.title or Path(r.path).stem
-        locator = "/".join(p for p in (r.notebook, r.date) if p) or Path(r.path).name
-        lines.append(f'[{i}] {locator} · "{title}" (score {r.score:.2f})')
-        snippet = (r.snippet or "").strip()
-        if snippet:
-            lines.append(snippet)
-        lines.append("")
-
-    return "\n".join(lines).rstrip()
 
 
 # --------------------------------------------------------------------------- #
@@ -110,6 +75,7 @@ def remember(
 
     today = date.today()
     nb_name = ctx.memory_notebook
+    ensure_memory_notebook(nb_name)
 
     # Today's daily in the memory notebook (as `nb today -n <memory notebook>`)
     path = ensure_daily(today, nb_name)
@@ -199,12 +165,12 @@ def read_note(ctx: MemoryContext, ref: str) -> str:
         candidate = Path(ref)
         path = candidate if candidate.is_absolute() else ctx.notes_root / candidate
 
-    # 3) Otherwise the `nb open` matcher: names, partial paths, titles, dates. The
-    #    server's working directory means nothing, so every readable notebook is searched.
+    # 3) Otherwise the `nb open` matcher: names, partial paths, titles, dates; the
+    #    server's working directory (the client's project) is searched first.
     if not path.is_file():
         from nb.core.resolve import resolve_ref
 
-        res = resolve_ref(ref, use_cwd=False, readable=ctx.is_readable)
+        res = resolve_ref(ref, readable=ctx.is_readable)
         if res.path is not None:
             path = res.path
         elif res.matches:
@@ -235,60 +201,3 @@ def read_note(ctx: MemoryContext, ref: str) -> str:
         return f"Note '{ref}' is not readable by this server."
 
     return resolved.read_text(encoding="utf-8")
-
-
-# --------------------------------------------------------------------------- #
-# registration
-# --------------------------------------------------------------------------- #
-def register_memory_tools(mcp, ctx: MemoryContext) -> None:
-    """Register the four memory-tier tools on a FastMCP instance."""
-
-    @mcp.tool(name="recall")
-    def recall_tool(
-        query: str,
-        scope: str | None = None,
-        limit: int | None = None,
-        since: str | None = None,
-    ) -> str:
-        """Search the user's personal notes/memory for relevant information.
-
-        Returns ranked passages with citations. Use this before answering
-        questions about the user's past decisions, preferences, projects, or
-        anything they may have told you before.
-
-        Args:
-            query: Natural-language description of what to recall.
-            scope: Optional notebook name to restrict the search.
-            limit: Max passages to return (1-20, default from config).
-            since: Optional ISO date; only recall memories on/after this date.
-        """
-        return recall(ctx, query, scope=scope, limit=limit, since=since)
-
-    @mcp.tool(name="remember")
-    def remember_tool(content: str, tags: list[str] | None = None) -> str:
-        """Store a fact, preference, or note in the user's long-term memory.
-
-        The memory can be recalled in future conversations across any tool. Use
-        when the user shares durable information worth keeping.
-
-        Args:
-            content: The fact/note to remember, in clear standalone prose.
-            tags: Optional topical tags (without the leading #).
-        """
-        return remember(ctx, content, tags=tags)
-
-    @mcp.tool(name="list_notebooks")
-    def list_notebooks_tool() -> str:
-        """List the user's notebooks (memory namespaces) with note counts."""
-        return list_notebooks(ctx)
-
-    @mcp.tool(name="read_note")
-    def read_note_tool(ref: str) -> str:
-        """Read the full content of a note.
-
-        Args:
-            ref: Note path or id, as returned in recall citations; or a note name,
-                partial path ("work/meet"), title, or date ("friday"). Several matches
-                come back as a list of paths to choose from.
-        """
-        return read_note(ctx, ref)

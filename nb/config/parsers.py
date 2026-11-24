@@ -293,7 +293,7 @@ def _parse_mcp_config(data: dict[str, Any] | None) -> McpConfig:
         return McpConfig()
     return McpConfig(
         memory_notebook=data.get("memory_notebook", "memory"),
-        profile=data.get("profile", "memory"),
+        profile=data.get("profile", "full"),
         readable_notebooks=list(data.get("readable_notebooks", [])),
         recall_recency_boost=data.get("recall_recency_boost", 0.3),
         recall_default_limit=data.get("recall_default_limit", 6),

@@ -29,9 +29,9 @@ uv sync --all-extras # Everything: recorder, mcp, quickcapture, dev tools, docs
 > for the target design and the staged plan. Stages 1 (cuts, FTS-only search, lazy CLI
 > loading), 2 (notebook model: `.nb.toml`, `nb init/add/remove`, context resolution),
 > 3 (flat per-notebook dailies, `nb week`, carry-over), 4 (scoped `nb todo`, context-aware
-> `todo add`, `nb todo triage`, no `todo_exclude`), 5 (the staged `nb open` resolver) and 6
-> (transcripts routed to the context notebook) and 8 (phone capture, done before 7) are done.
-> Next: stage 7 (MCP); see "Next" and "Later" in that doc.
+> `todo add`, `nb todo triage`, no `todo_exclude`), 5 (the staged `nb open` resolver), 6
+> (transcripts routed to the context notebook), 7 (the MCP tool set) and 8 (phone capture) are
+> done. See "Next" and "Later" in that doc.
 
 ## Architecture
 
@@ -307,6 +307,23 @@ delete / skip); it re-reads the list after every action. The TUI (`nb/tui/todos.
 General in its Notebooks panel, groups rows by scope, and `m` moves a todo. Moving goes through
 `move_todo` / `move_todos_batch`, which also drop the old index rows.
 
+## MCP server (`nb mcp` / `nb-mcp`, `nb/mcp/`)
+
+Stdio server for Claude Code and other MCP clients. `tools.py` holds the tool functions (thin
+adapters over `nb.core`), `register.py` the per-profile registration and the docstrings the
+agent reads, `tools_memory.py` the context plus `remember` / `read_note` / `list_notebooks`.
+
+- Scope like the CLI: the `notebook` argument, else the server's working directory, else the
+  default notebook (`tools._where`). Keep new tools on that helper.
+- `readable_notebooks` must apply to every tool, writes included.
+- Profiles: `full` (default) and `memory` (read tools + `remember`). A new write tool goes in
+  `WRITE_TOOLS`.
+- Return text for expected failures (raise `tools.ToolProblem`; `register._guard` turns it into
+  text). Log writes with `tools._log` (`.nb/mcp.log`).
+- stdout is the protocol: never print to it from server code paths.
+- Tests: `tests/test_mcp_tools.py` (including the real protocol through `fastmcp.Client`) and
+  `tests/test_mcp.py`.
+
 ## Phone capture (`nb phone`, `nb/phone/`)
 
 A Cloudflare Worker + D1 inbox (`nb/phone/worker`, plain JS, `node --test` there) holding text
@@ -323,6 +340,7 @@ sent from a PWA form on the phone; `nb` pulls it and decides what each item beco
 - `nb phone deploy` drives `npx wrangler@4` (its own login) with a generated config in
   `.nb/phone/`; the token goes up via `--secrets-file` and is saved to the env file.
 - Tests never reach a real Worker: `conftest.py` clears `NB_CAPTURE_*` for every test.
+
 ## Audio Recording (`nb record`)
 
 **Where transcripts go** (`nb/cli/record.py`): `resolve_transcript_target(-n)` gives a

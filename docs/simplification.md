@@ -503,9 +503,32 @@ Carried into later stages:
 - Verified locally with `wrangler dev` and a scratch `NB_NOTES_ROOT`: post, pull into General /
   `work/todo.md` / the daily, clip, ack. Not yet deployed to a real account.
 
+## Stage 7 notes (done 2026-11-24)
+
+- Tools (`nb/mcp/tools.py`, registered in `register.py`): `search`, `read`, `list_notebooks`,
+  `list_notes`, `today`, `week`, `todos`, `recordings`, `get_transcript`, `remember`, and the writes
+  `append_daily`, `add_todo`, `complete_todo`, `move_todo`, `new_note`, `add_file`. `recall` became
+  `search` and `read_note` became `read`. `week(offset)` and `todos(notebook, all_notebooks)` as in the
+  CLI; `add_todo(target)` takes `general` / `today` / `notebook[/section]`, default as `nb todo add`.
+- Scope: a `notebook` argument ("name" or "name/section", prefix/fuzzy via `match_destination`),
+  else the server's working directory (Claude Code starts it in the project), else the default
+  notebook. `search` outside a notebook covers everything, like `nb search`. Reads refresh the
+  index for their scope first. `readable_notebooks` limits every tool, writes included.
+- Profiles: `full` (default now) and `memory` (read tools + `remember`, no edits), via
+  `mcp.profile`, `NB_MCP_PROFILE` or `--profile`.
+- `nb mcp` with no subcommand runs the server (`nb-mcp` too); `nb mcp print-config` writes the
+  full path of `nb-mcp`. The FastMCP banner is off; the memory notebook is registered on the
+  first `remember`, not at every start.
+- Provenance: notes from `new_note` get `source: agent`, `nb_managed: mcp`, `agent_client`
+  frontmatter; every write goes to `.nb/mcp.log`. Expected failures (unknown notebook, bad id)
+  come back as text, not tool errors.
+- Tested through the real protocol (fastmcp `Client`, in memory) and over stdio with `nb-mcp`
+  in a scratch notes root.
+
 ## Next
 
-Stage 7 (MCP). Also: try `nb phone deploy` on the real account and the form on a phone.
+- Try the MCP server from Claude Code in a project (`claude mcp add nb -- nb-mcp`).
+- The "Later" list below.
 
 ## Later (ideas and deferred items)
 

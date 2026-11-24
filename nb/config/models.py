@@ -194,7 +194,7 @@ class McpConfig:
     """
 
     memory_notebook: str = "memory"  # default sink for remember()
-    profile: str = "memory"  # memory | full (only "memory" honored currently)
+    profile: str = "full"  # full (every tool) | memory (read tools + remember)
     readable_notebooks: list[str] = field(default_factory=list)  # [] => all notebooks
     recall_recency_boost: float = 0.3  # passed to NoteSearch.search recency_boost
     recall_default_limit: int = 6  # default number of passages returned by recall
