@@ -658,3 +658,10 @@ def pull_from_phone_quietly() -> None:
             f"[dim]{result.deferred} link{'s' if result.deferred != 1 else ''} from your "
             "phone to clip: nb phone pull[/dim]"
         )
+    if result.failed or result.error:
+        from rich.markup import escape
+
+        problem = result.error or f"{len(result.failed)} phone item(s) failed"
+        console.print(
+            f"[yellow]{escape(problem)}[/yellow] [dim](nb phone pull for details)[/dim]"
+        )

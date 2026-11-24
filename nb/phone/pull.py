@@ -220,6 +220,12 @@ def maybe_pull() -> PullResult | None:
         return None
     try:
         result = process(fetched[0], client, clip_links=False)
-    except Exception:
-        return None
-    return result if (result.written or result.deferred) else None
+    except Exception as e:  # a local problem, unlike being offline: say so
+        return PullResult(
+            error=f"couldn't pull from your phone: {type(e).__name__}: {e}"
+        )
+    return (
+        result
+        if (result.written or result.deferred or result.failed or result.error)
+        else None
+    )

@@ -266,10 +266,32 @@ class TestMaybePull:
         result = pull.maybe_pull()
         assert result is not None and result.deferred == 1 and not configured.acked
 
+    def test_local_error_is_reported_not_swallowed(self, configured, monkeypatch):
+        def broken(item_id):
+            raise RuntimeError("no such table: phone_items")
+
+        monkeypatch.setattr(pull, "_claim", broken)
+        result = pull.maybe_pull()
+        assert result is not None and "no such table" in result.error
+
     def test_not_configured_costs_nothing(self, mock_config, monkeypatch):
         monkeypatch.delenv(URL_VAR, raising=False)
         assert pull.maybe_pull() is None
         assert pull.last_pull() is None
+
+
+def test_existing_database_gets_new_state_tables(tmp_path):
+    """A database made before phone_items existed (same schema version) gets it on
+    open: the trial index had no phone_items, so every pull failed."""
+    from nb.index.db import Database, init_db
+
+    db = Database(tmp_path / "index.db")
+    init_db(db)
+    db.execute("DROP TABLE phone_items")
+    db.commit()
+    init_db(db)  # version unchanged: used to return before creating anything
+    assert db.fetchone("SELECT name FROM sqlite_master WHERE name = 'phone_items'")
+    db.close()
 
 
 # --- settings and deploy ------------------------------------------------------------

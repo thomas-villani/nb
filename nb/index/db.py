@@ -306,7 +306,10 @@ def _drop_cache_tables(db: Database) -> None:
     db.commit()
 
 
-def _create_schema(db: Database) -> None:
+def _ensure_state_tables(db: Database) -> None:
+    """Create missing state tables and columns. Idempotent and cheap, so it runs on
+    every start: a state table added later (e.g. phone_items) must appear in an
+    existing database without a schema bump, since a bump wouldn't recreate it."""
     conn = db.connect()
     with db._lock:
         conn.executescript(STATE_SCHEMA)
@@ -318,8 +321,12 @@ def _create_schema(db: Database) -> None:
     db.execute(
         "CREATE INDEX IF NOT EXISTS idx_inbox_items_collection ON inbox_items(collection_name)"
     )
+    db.commit()
+
+
+def _create_schema(db: Database) -> None:
     with db._lock:
-        conn.executescript(CACHE_SCHEMA)
+        db.connect().executescript(CACHE_SCHEMA)
     set_schema_version(db, SCHEMA_VERSION)
 
 
@@ -329,6 +336,7 @@ def init_db(db: Database) -> None:
     The cache is rebuilt from files by the next index run; state tables
     (inbox history, view history) are kept.
     """
+    _ensure_state_tables(db)
     version = get_schema_version(db)
     if version == SCHEMA_VERSION:
         return
