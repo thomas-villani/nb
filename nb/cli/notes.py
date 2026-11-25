@@ -299,7 +299,13 @@ def _last_modified(notebook: str | None) -> Path:
 @click.option("--limit", "-l", default=10, help="Number of entries to show")
 @click.option("--offset", "-o", default=0, help="Skip first N entries")
 @click.option(
-    "--notebook", "-n", help="Filter by notebook", shell_complete=complete_notebook
+    "--notebook",
+    "-n",
+    help="Notebook (default: the current directory's)",
+    shell_complete=complete_notebook,
+)
+@click.option(
+    "--all", "-a", "all_notebooks", is_flag=True, help="Across every notebook"
 )
 @click.option("--full", "-F", is_flag=True, help="Show full paths instead of filenames")
 @click.option("--group", "-g", is_flag=True, help="Group entries by notebook")
@@ -323,6 +329,7 @@ def history_cmd(
     limit: int,
     offset: int,
     notebook: str | None,
+    all_notebooks: bool,
     full: bool,
     group: bool,
     open_index: int | None,
@@ -331,8 +338,9 @@ def history_cmd(
 ) -> None:
     """Show recently modified notes.
 
-    Displays a list of recently modified notes with timestamps.
-    Each entry is numbered so you can quickly open one with --open.
+    Displays a list of recently modified notes with timestamps. Inside a notebook
+    (or a member's directory) it shows only that notebook; elsewhere, and with
+    --all, every notebook. Each entry is numbered so you can open one with --open.
     Use --viewed to see view history instead.
     Use --group to organize entries by notebook.
     Use --copy to copy the list to clipboard.
@@ -345,6 +353,7 @@ def history_cmd(
       nb history -l 50       # Show last 50 notes
       nb history -o 10       # Skip first 10, show next 10
       nb history -n work     # Show recently modified notes in 'work' notebook
+      nb history --all       # Every notebook, wherever you are
       nb history -F          # Show full paths instead of filenames
       nb history -g          # Group entries by notebook
       nb history -C          # Copy history list to clipboard
@@ -354,6 +363,7 @@ def history_cmd(
     from nb.core.links import list_linked_notes
     from nb.core.notes import get_recently_modified_notes, get_recently_viewed_notes
 
+    notebook = _last_scope(notebook, all_notebooks)
     if viewed:
         # View history mode - request more to account for deduplication
         views = get_recently_viewed_notes(
@@ -364,7 +374,11 @@ def history_cmd(
             return
         header = "Recently Viewed Notes"
     else:
-        # Default: Recently modified notes
+        # Default: recently modified notes, after refreshing the scope (like `nb last`)
+        if notebook:
+            from nb.index.scanner import index_all_notes
+
+            index_all_notes(notebook=notebook)
         views = get_recently_modified_notes(limit=limit + offset, notebook=notebook)
         if not views:
             console.print("[dim]No notes found.[/dim]")

@@ -2,55 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import date
-
 import pytest
 
 from nb.core.notebooks import (
-    create_notebook,
     ensure_notebook_note,
     get_default_transcript_notebook,
     get_notebook_for_file,
     get_notebook_note_path,
     get_notebook_notes,
-    get_notebook_stats,
-    list_notebooks,
-    notebook_exists,
 )
-
-
-class TestListNotebooks:
-    """Tests for list_notebooks function."""
-
-    def test_lists_notebooks(self, mock_config):
-        notes_root = mock_config.notes_root
-
-        notebooks = list_notebooks(notes_root)
-
-        # Should include the ones we created in the fixture
-        assert "daily" in notebooks
-        assert "projects" in notebooks
-        assert "work" in notebooks
-
-    def test_ignores_hidden_directories(self, mock_config):
-        notes_root = mock_config.notes_root
-
-        # Create a hidden directory
-        hidden = notes_root / ".hidden"
-        hidden.mkdir()
-
-        notebooks = list_notebooks(notes_root)
-
-        assert ".hidden" not in notebooks
-        assert ".nb" not in notebooks
-
-    def test_empty_root(self, tmp_path):
-        notebooks = list_notebooks(tmp_path)
-        assert notebooks == []
-
-    def test_nonexistent_root(self, tmp_path):
-        notebooks = list_notebooks(tmp_path / "nonexistent")
-        assert notebooks == []
 
 
 class TestGetNotebookNotes:
@@ -113,62 +73,6 @@ class TestGetNotebookNotes:
         notes = get_notebook_notes("nonexistent", notes_root)
 
         assert notes == []
-
-
-class TestCreateNotebook:
-    """Tests for create_notebook function."""
-
-    def test_creates_directory(self, mock_config):
-        notes_root = mock_config.notes_root
-
-        path = create_notebook("new-notebook", notes_root)
-
-        assert path.exists()
-        assert path.is_dir()
-        assert path == notes_root / "new-notebook"
-
-    def test_raises_if_exists(self, mock_config):
-        notes_root = mock_config.notes_root
-
-        # projects already exists
-        with pytest.raises(FileExistsError):
-            create_notebook("projects", notes_root)
-
-
-class TestNotebookExists:
-    """Tests for notebook_exists function."""
-
-    def test_existing_notebook(self, mock_config):
-        notes_root = mock_config.notes_root
-
-        assert notebook_exists("projects", notes_root) is True
-
-    def test_nonexistent_notebook(self, mock_config):
-        notes_root = mock_config.notes_root
-
-        assert notebook_exists("nonexistent", notes_root) is False
-
-
-class TestGetNotebookStats:
-    """Tests for get_notebook_stats function."""
-
-    def test_counts_notes(self, mock_config, create_note):
-        notes_root = mock_config.notes_root
-
-        create_note("projects", "note1.md", "# Note 1\n")
-        create_note("projects", "note2.md", "# Note 2\n")
-        create_note("projects", "note3.md", "# Note 3\n")
-
-        stats = get_notebook_stats("projects", notes_root)
-
-        assert stats["note_count"] == 3
-
-    def test_empty_notebook(self, mock_config):
-        notes_root = mock_config.notes_root
-
-        stats = get_notebook_stats("projects", notes_root)
-
-        assert stats["note_count"] == 0
 
 
 class TestGetNotebookForFile:

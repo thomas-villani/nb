@@ -87,6 +87,29 @@ def test_last_is_scoped_to_cwd_notebook(
     assert "elsewhere" in result.output
 
 
+def test_history_is_scoped_to_cwd_notebook(
+    cli_runner: CliRunner, mock_cli_config: Config, tmp_path, monkeypatch
+):
+    repo = _external_notebook(mock_cli_config, tmp_path)
+    (repo / "repo-note.md").write_text("in the repo\n", encoding="utf-8")
+    (mock_cli_config.notes_root / "work" / "work-note.md").write_text(
+        "elsewhere\n", encoding="utf-8"
+    )
+    from nb.index.scanner import index_all_notes
+
+    index_all_notes()
+    monkeypatch.chdir(repo)
+
+    result = cli_runner.invoke(cli, ["history"])
+    assert result.exit_code == 0, result.output
+    assert "repo-note" in result.output
+    assert "work-note" not in result.output
+
+    result = cli_runner.invoke(cli, ["history", "--all"])
+    assert result.exit_code == 0, result.output
+    assert "repo-note" in result.output and "work-note" in result.output
+
+
 def test_serve_is_gone(cli_runner: CliRunner):
     result = cli_runner.invoke(cli, ["serve"])
     assert result.exit_code != 0

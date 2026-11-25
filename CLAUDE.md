@@ -60,7 +60,10 @@ from fresh databases, so they won't catch a table missing from an existing index
 
 ## Key Patterns
 
-- **Todo extraction**: Parses `- [ ]`, `- [^]`, `- [x]` checkboxes with metadata (`@due()`, `@priority()`, `#tags`)
+- **Todo extraction**: Parses `- [ ]`, `- [^]`, `- [x]` checkboxes with metadata (`@due()`, `@priority()`, `#tags`).
+  In a file, `@due()` counts only as a real date (`YYYY-MM-DD[ HH:MM]`, `DUE_DATE_PATTERN`); the
+  add functions in `nb/core/todos.py` turn relative input (`@due(friday)`) into a date when writing
+  (`resolve_due_input`). Indexing never rewrites a file.
 - **Change detection** (`needs_reindex`): an unchanged mtime means unchanged content, because
   the indexer stats a file *before* reading it; only a changed mtime costs a SHA256 compare. So a
   no-change scan is a stat per file, and `nb search` / `nb last` refresh their scope before

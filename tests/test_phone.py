@@ -95,8 +95,16 @@ class TestParse:
 
 class TestApply:
     def test_plain_todo_goes_to_general(self, general):
-        assert items.apply(item("buy shears @due(friday)")) == "todo -> General"
-        assert "- [ ] buy shears @due(friday)" in general()
+        assert items.apply(item("buy shears @due(2026-12-04)")) == "todo -> General"
+        assert "- [ ] buy shears @due(2026-12-04)" in general()
+
+    def test_relative_due_is_written_as_a_date(self, general):
+        from nb.core.todos import resolve_due_input
+
+        expected = resolve_due_input("@due(friday)")  # the coming Friday, as a date
+        assert expected != "@due(friday)"
+        items.apply(item("buy shears @due(friday)"))
+        assert f"- [ ] buy shears {expected}" in general()
 
     def test_target_todo_goes_to_the_notebook_todo_file(self, mock_config):
         assert items.apply(item("@wor call Bob")) == "todo -> work"  # prefix match

@@ -19,6 +19,7 @@ from nb.core.todos import (
     parse_due_date,
     parse_priority,
     parse_tags,
+    resolve_due_input,
     toggle_todo_in_file,
 )
 from nb.models import Priority
@@ -76,7 +77,7 @@ class TestCleanTodoContent:
     """Tests for clean_todo_content function."""
 
     def test_removes_due_date(self):
-        result = clean_todo_content("Task @due(friday)")
+        result = clean_todo_content("Task @due(2025-12-05)")
         assert result == "Task"
         assert "@due" not in result
 
@@ -91,7 +92,7 @@ class TestCleanTodoContent:
         assert "#" not in result
 
     def test_removes_all_metadata(self):
-        result = clean_todo_content("Task @due(friday) @priority(1) #urgent")
+        result = clean_todo_content("Task @due(2025-12-05) @priority(1) #urgent")
         assert result == "Task"
 
     def test_preserves_text(self):
@@ -115,19 +116,49 @@ class TestParseDueDate:
         result = parse_due_date("Task @due(2025-12-01)")
         assert result == datetime(2025, 12, 1, 0, 0)
 
-    def test_parses_fuzzy_date(self, fixed_today):
-        result = parse_due_date("Task @due(tomorrow)")
-        expected = datetime.combine(fixed_today + timedelta(days=1), time.min)
-        assert result == expected
-
-    def test_parses_date_with_time(self, fixed_today):
-        result = parse_due_date("Task @due(tomorrow 2pm)")
-        expected = datetime.combine(fixed_today + timedelta(days=1), time(14, 0))
-        assert result == expected
-
     def test_parses_iso_date_with_time(self):
         result = parse_due_date("Task @due(2025-12-01 14:30)")
         assert result == datetime(2025, 12, 1, 14, 30)
+
+    def test_relative_words_in_a_note_are_not_a_due_date(self, fixed_today):
+        # A note's @due must be a real date; "friday" would drift as the note ages
+        assert parse_due_date("Task @due(friday)") is None
+        assert parse_due_date("Task @due(tomorrow 2pm)") is None
+        assert parse_due_date("Task @due(2025-13-45)") is None
+
+    def test_a_non_date_due_stays_visible(self):
+        assert clean_todo_content("Task @due(friday)") == "Task @due(friday)"
+
+
+class TestResolveDueInput:
+    """Relative @due in text being added becomes the date it means (forward)."""
+
+    def test_weekday_resolves_forward(self, fixed_today):
+        # fixed_today is Friday 2025-11-28
+        assert resolve_due_input("Call @due(monday)") == "Call @due(2025-12-01)"
+
+    def test_tomorrow_with_time(self, fixed_today):
+        assert resolve_due_input("X @due(tomorrow 2pm)") == "X @due(2025-11-29 14:00)"
+
+    def test_real_dates_and_nonsense_are_left_alone(self, fixed_today):
+        assert resolve_due_input("X @due(2026-01-02)") == "X @due(2026-01-02)"
+        assert resolve_due_input("X @due(whenever)") == "X @due(whenever)"
+
+    def test_add_writes_the_resolved_date(self, mock_config, fixed_today):
+        todo = add_todo_to_inbox("Pay rent @due(tomorrow)")
+        assert todo.due_date == datetime(2025, 11, 29)
+        inbox = mock_config.notes_root / mock_config.todo.inbox_file
+        assert "- [ ] Pay rent @due(2025-11-29)" in inbox.read_text(encoding="utf-8")
+
+    def test_indexing_never_rewrites_a_file(
+        self, mock_config, create_note, fixed_today
+    ):
+        from nb.index.scanner import index_note
+
+        path = create_note("projects", "t.md", "- [ ] Task @due(friday)\n")
+        before = path.read_text(encoding="utf-8")
+        index_note(path)
+        assert path.read_text(encoding="utf-8") == before
 
     def test_no_due_date(self):
         result = parse_due_date("Task without due date")
@@ -220,7 +251,7 @@ class TestExtractTodos:
         content = """\
 # Tasks
 
-- [ ] High priority @priority(1) @due(tomorrow) #urgent
+- [ ] High priority @priority(1) @due(2025-11-29) #urgent
 """
         note_path = create_note("projects", "test.md", content)
 
@@ -980,127 +1011,3 @@ Afternoon Tasks:
         todo = add_todo_to_note("Exercise", note_path, section="Morn")
 
         assert todo.section == "Morning Tasks"
-
-
-class TestNormalizeDueDates:
-    """Tests for normalize_due_dates_in_file function."""
-
-    def test_normalizes_today(self, mock_config, create_note, fixed_today):
-        """Test that @due(today) is replaced with ISO date."""
-        from nb.core.todos import normalize_due_dates_in_file
-
-        content = """\
-# Tasks
-
-- [ ] Task @due(today) #test
-"""
-        note_path = create_note("projects", "test.md", content)
-
-        changes = normalize_due_dates_in_file(note_path)
-
-        assert changes == 1
-        result = note_path.read_text()
-        expected_date = fixed_today.isoformat()
-        assert f"@due({expected_date})" in result
-        assert "@due(today)" not in result
-
-    def test_normalizes_tomorrow(self, mock_config, create_note, fixed_today):
-        """Test that @due(tomorrow) is replaced with ISO date."""
-        from nb.core.todos import normalize_due_dates_in_file
-
-        content = """\
-# Tasks
-
-- [ ] Task @due(tomorrow)
-"""
-        note_path = create_note("projects", "test.md", content)
-
-        changes = normalize_due_dates_in_file(note_path)
-
-        assert changes == 1
-        result = note_path.read_text()
-        expected_date = (fixed_today + timedelta(days=1)).isoformat()
-        assert f"@due({expected_date})" in result
-
-    def test_normalizes_weekday(self, mock_config, create_note, fixed_today):
-        """Test that @due(friday) is replaced with ISO date."""
-        from nb.core.todos import normalize_due_dates_in_file
-
-        content = """\
-# Tasks
-
-- [ ] Task @due(friday)
-"""
-        note_path = create_note("projects", "test.md", content)
-
-        changes = normalize_due_dates_in_file(note_path)
-
-        assert changes == 1
-        result = note_path.read_text()
-        assert "@due(friday)" not in result
-        # Result should contain @due(2025-11-28) since fixed_today is Friday 2025-11-28
-        assert "@due(2025-11-28)" in result
-
-    def test_preserves_iso_dates(self, mock_config, create_note):
-        """Test that ISO dates are not changed."""
-        from nb.core.todos import normalize_due_dates_in_file
-
-        content = """\
-# Tasks
-
-- [ ] Task @due(2025-12-15) #test
-"""
-        note_path = create_note("projects", "test.md", content)
-
-        changes = normalize_due_dates_in_file(note_path)
-
-        assert changes == 0
-        result = note_path.read_text()
-        assert "@due(2025-12-15)" in result
-
-    def test_normalizes_multiple(self, mock_config, create_note, fixed_today):
-        """Test normalizing multiple relative dates in same file."""
-        from nb.core.todos import normalize_due_dates_in_file
-
-        content = """\
-# Tasks
-
-- [ ] Task 1 @due(today)
-- [ ] Task 2 @due(tomorrow)
-- [ ] Task 3 @due(2025-12-15)
-"""
-        note_path = create_note("projects", "test.md", content)
-
-        changes = normalize_due_dates_in_file(note_path)
-
-        assert changes == 2  # today and tomorrow, not the ISO date
-        result = note_path.read_text()
-        assert "@due(today)" not in result
-        assert "@due(tomorrow)" not in result
-        assert "@due(2025-12-15)" in result
-
-    def test_normalizes_with_time(self, mock_config, create_note, fixed_today):
-        """Test normalizing relative date with time suffix."""
-        from nb.core.todos import normalize_due_dates_in_file
-
-        content = """\
-# Tasks
-
-- [ ] Task @due(tomorrow 2pm)
-"""
-        note_path = create_note("projects", "test.md", content)
-
-        changes = normalize_due_dates_in_file(note_path)
-
-        assert changes == 1
-        result = note_path.read_text()
-        expected_date = (fixed_today + timedelta(days=1)).isoformat()
-        # Should include time
-        assert f"@due({expected_date} 14:00)" in result
-
-    def test_handles_missing_file(self, tmp_path):
-        """Test that missing file returns 0 changes."""
-        from nb.core.todos import normalize_due_dates_in_file
-
-        changes = normalize_due_dates_in_file(tmp_path / "nonexistent.md")
-        assert changes == 0

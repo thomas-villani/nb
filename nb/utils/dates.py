@@ -161,14 +161,15 @@ def parse_fuzzy_date_future(text: str) -> date | None:
     if next_match:
         weekday_name = next_match.group(1)
         if weekday_name in WEEKDAYS:
+            # Strictly after today: "next monday" said on a Monday is a week out
             weekday = WEEKDAYS[weekday_name]
-            return date.today() + relativedelta(weekday=weekday(+1))
+            return date.today() + timedelta(days=1) + relativedelta(weekday=weekday(+1))
 
     if last_match:
         weekday_name = last_match.group(1)
         if weekday_name in WEEKDAYS:
             weekday = WEEKDAYS[weekday_name]
-            return date.today() + relativedelta(weekday=weekday(-1))
+            return date.today() - timedelta(days=1) + relativedelta(weekday=weekday(-1))
 
     # Plain weekday name - means NEXT occurrence (future-oriented for due dates)
     if text in WEEKDAYS:
@@ -197,59 +198,6 @@ def parse_fuzzy_date_future(text: str) -> date | None:
 def is_clear_date_keyword(text: str) -> bool:
     """Check if the text is a keyword that means 'clear/remove the due date'."""
     return text.strip().lower() in CLEAR_DATE_KEYWORDS
-
-
-# Keywords that are relative dates (should be auto-replaced with actual dates)
-RELATIVE_DATE_KEYWORDS = {
-    "today",
-    "yesterday",
-    "tomorrow",
-    "next week",
-    "last week",
-}
-
-
-def is_relative_date(text: str) -> bool:
-    """Check if the text is a relative date that should be auto-replaced.
-
-    Returns True for:
-    - Named dates: "today", "yesterday", "tomorrow"
-    - Relative: "next week", "last week"
-    - Weekday names: "friday", "next friday", "last monday"
-    - Any of the above with an optional time suffix
-    """
-    if not text:
-        return False
-
-    text = text.strip().lower()
-
-    # Check for time suffix and strip it
-    # Patterns like "today 14:30", "tomorrow 2pm", "friday 9am"
-    time_pattern = re.compile(r"\s+\d{1,2}(:\d{2})?\s*(am|pm)?$", re.IGNORECASE)
-    text_without_time = time_pattern.sub("", text).strip()
-
-    # Check named dates
-    if text_without_time in RELATIVE_DATE_KEYWORDS:
-        return True
-
-    # Check weekday patterns
-    if text_without_time in WEEKDAYS:
-        return True
-
-    # Check "next <weekday>" or "last <weekday>"
-    next_match = re.match(r"^next\s+(\w+)$", text_without_time)
-    if next_match and next_match.group(1) in WEEKDAYS:
-        return True
-
-    last_match = re.match(r"^last\s+(\w+)$", text_without_time)
-    if last_match and last_match.group(1) in WEEKDAYS:
-        return True
-
-    # Check for "+N" pattern (N days from now)
-    if re.match(r"^\+\d+$", text_without_time):
-        return True
-
-    return False
 
 
 def parse_time_suffix(text: str) -> tuple[str, time | None]:
@@ -300,35 +248,6 @@ def parse_time_suffix(text: str) -> tuple[str, time | None]:
                 pass
 
     return text, None
-
-
-def parse_fuzzy_datetime(text: str) -> datetime | None:
-    """Parse a fuzzy date expression into a datetime object.
-
-    Like parse_fuzzy_date but returns datetime and supports time suffixes.
-
-    Supports:
-    - All formats from parse_fuzzy_date
-    - Time suffixes: "today 14:30", "friday 2pm", "2025-12-01 09:00"
-
-    Returns datetime with time if specified, or datetime at midnight (00:00:00) if not.
-    Returns None if parsing fails.
-    """
-    if not text:
-        return None
-
-    # Extract time suffix if present
-    date_part, time_value = parse_time_suffix(text)
-
-    # Parse the date part
-    parsed_date = parse_fuzzy_date(date_part)
-    if parsed_date is None:
-        return None
-
-    # Combine date with time (default to midnight)
-    if time_value is None:
-        time_value = time.min
-    return datetime.combine(parsed_date, time_value)
 
 
 def parse_fuzzy_datetime_future(text: str) -> datetime | None:

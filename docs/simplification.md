@@ -542,10 +542,6 @@ Carried into later stages:
   the user assign them by listening to a short sample of each speaker. Ambitious; check for
   simpler diarization or naming options first. (`-s 0:Alice,1:Bob` and `-a` exist today.)
 - README and Sphinx docs are stale after stages 1–6.
-- `nb notebooks create/merge` still exist; decide whether `nb init` replaces them.
-- `nb history` isn't scoped to the context notebook.
-- Date parsing: "next monday" on a Monday returns today, and a bare weekday in `@due(friday)`
-  resolves to the past Friday (seen in a phone capture; predates this work).
 - Phone capture: the form could offer the notebook names for `@` (nb could post them on pull).
 
 ## Resolved
@@ -555,3 +551,11 @@ Carried into later stages:
 - `nb record` without `-n` and without a notebook context (e.g. started from the tray) asks for the
   destination notebook when the recording stops, not when it starts.
 - `nb grep` stays: it is the exact-match/regex tool, complementary to ranked FTS `nb search`.
+- `nb notebooks create/merge` are gone (2026-11-24): `nb init` makes a notebook.
+- `nb history` follows the context notebook like `nb last`, `--all` for every notebook.
+- Due dates (2026-11-24): a note's `@due()` must be a real date (`YYYY-MM-DD`, optionally
+  `HH:MM`). `@due(friday)` in a file is plain text, since a relative word would drift as the note
+  ages. The add paths (`nb todo add`, tray, phone, MCP) write relative input as the date it means
+  then, the next such day (`resolve_due_input`). The indexer no longer rewrites files: it used to
+  normalize relative dates in place, backward, which turned a captured "friday" into last Friday.
+  "next monday" said on a Monday now means a week out.

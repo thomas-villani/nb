@@ -201,7 +201,8 @@ def register_tools(mcp: Any, ctx: MemoryContext, profile: str = "full") -> list[
 
     @tool
     def add_todo(text: str, target: str | None = None) -> str:
-        """Add a todo. Text may carry @due(YYYY-MM-DD), @priority(1-3) and #tags.
+        """Add a todo. Text may carry @due(YYYY-MM-DD), @priority(1-3) and #tags
+        (@due(friday) etc. are written as the date they mean now).
 
         Args:
             text: The todo.

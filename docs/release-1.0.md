@@ -33,11 +33,9 @@ pre-1.0, the jump to 1.0.0 also says what is true: this is the design we intend 
 
 ### Before 1.0
 
-- The date bug: a bare weekday in `@due(friday)` resolves to the past Friday, and "next
-  monday" on a Monday gives today. It surfaced through phone capture, so it'll bite daily.
-- Decide `nb notebooks create/merge` (recommend: `create` goes, `nb init` replaces it; `merge`
-  goes too unless you use it) and scope `nb history` to the context notebook. The docs should
-  describe the final command set, so this comes first.
+- ~~The `@due` date bug~~, ~~`nb notebooks create/merge`~~, ~~`nb history` scoping~~: done
+  2026-11-24 (see "Resolved" in `simplification.md`).
+- A last audit of the command set, so the docs describe the final one.
 - Run the rest of `test-checklist.md`, including MCP from Claude Code.
 - Re-measure the startup times in "Performance" for the release notes.
 

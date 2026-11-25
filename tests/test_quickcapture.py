@@ -84,7 +84,8 @@ def test_capture_todo_to_daily(mock_config, fixed_today) -> None:
     files = list(daily.rglob("*.md"))
     assert files, "expected a daily note to be created"
     content = files[0].read_text(encoding="utf-8")
-    assert "- [ ] buy milk @due(friday) #errand" in content
+    # fixed_today is Friday 2025-11-28: "friday" typed on a Friday means today
+    assert "- [ ] buy milk @due(2025-11-28) #errand" in content
 
 
 def test_capture_todo_to_notebook(mock_config) -> None:

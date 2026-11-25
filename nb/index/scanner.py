@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from nb.config import LinkedNoteConfig
     from nb.models import Note
 from nb.core.note_parser import get_note
-from nb.core.todos import extract_todos, normalize_due_dates_in_file
+from nb.core.todos import extract_todos
 from nb.core.walk import (
     compile_patterns,
     ignore_spec_for,
@@ -81,10 +81,6 @@ def _extract_note_data(path: Path, notes_root: Path) -> NoteData | None:
         full_path = path
     else:
         full_path = notes_root / path
-
-    # Normalize relative due dates FIRST (e.g., @due(today) -> @due(2025-12-01))
-    # This must happen before reading content/hash to avoid re-indexing next time
-    normalize_due_dates_in_file(full_path)
 
     # mtime BEFORE reading: a write after this changes mtime, so an mtime that still
     # matches at the next scan proves the stored content is current (needs_reindex)
@@ -665,9 +661,6 @@ def index_todos_from_file(path: Path, notes_root: Path | None = None) -> int:
     # Delete existing todos for this file
     delete_todos_for_source(path)
 
-    # Normalize relative due dates (e.g., @due(today) -> @due(2025-12-01))
-    normalize_due_dates_in_file(path)
-
     # Extract and index new todos (batch for performance)
     todos = extract_todos(path, source_type=source_type, notes_root=notes_root)
     upsert_todos_batch(todos, preserved_dates=preserved_dates)
@@ -742,7 +735,7 @@ def index_linked_note(
         notebook: Notebook name for the note.
         alias: Alias of the linked note source.
         notes_root: Override notes root directory.
-        sync: Whether to sync changes (like normalizing due dates) back to the file.
+        sync: Whether nb may write back to the file (e.g. completing a todo).
 
     """
     if notes_root is None:
@@ -852,10 +845,6 @@ def index_linked_note(
     # Preserve dates before deleting
     preserved_dates = get_todo_dates_for_source(path)
     delete_todos_for_source(path)
-
-    # Normalize relative due dates if sync is enabled
-    if sync:
-        normalize_due_dates_in_file(path)
 
     todos = extract_todos(
         path,

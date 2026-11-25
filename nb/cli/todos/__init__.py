@@ -563,7 +563,8 @@ def todo_add(
     TEXT can include inline metadata:
 
     \b
-      @due(DATE)      Set due date (today, tomorrow, friday, 2024-12-25)
+      @due(DATE)      Due date: 2024-12-25, or today, tomorrow, friday, +3,
+                      written into the note as the date it means now
       @priority(N)    Set priority (1=high, 2=medium, 3=low)
       #tag            Add tags
 
