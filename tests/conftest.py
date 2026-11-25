@@ -15,7 +15,6 @@ from nb import config as config_module
 from nb.cli import cli
 from nb.cli import utils as cli_utils_module
 from nb.config import Config, NotebookConfig
-from nb.core import note_links as note_links_module
 from nb.core import notebooks as notebooks_module
 from nb.core.ai import summarize as summarize_module
 from nb.index.db import reset_db
@@ -111,7 +110,6 @@ def mock_config(temp_config: Config, monkeypatch: pytest.MonkeyPatch) -> Config:
     # Patch in all modules that import get_config at module level
     monkeypatch.setattr(cli_utils_module, "get_config", lambda: temp_config)
     monkeypatch.setattr(notebooks_module, "get_config", lambda: temp_config)
-    monkeypatch.setattr(note_links_module, "get_config", lambda: temp_config)
     monkeypatch.setattr(summarize_module, "get_config", lambda: temp_config)
     return temp_config
 
@@ -266,7 +264,6 @@ def mock_cli_config(cli_config: Config, monkeypatch: pytest.MonkeyPatch) -> Conf
     # Patch in all modules that import get_config at module level
     monkeypatch.setattr(cli_utils_module, "get_config", lambda: cli_config)
     monkeypatch.setattr(notebooks_module, "get_config", lambda: cli_config)
-    monkeypatch.setattr(note_links_module, "get_config", lambda: cli_config)
     monkeypatch.setattr(summarize_module, "get_config", lambda: cli_config)
     return cli_config
 

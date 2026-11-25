@@ -144,7 +144,8 @@ The MCP server applies the same rules using the client's working directory, plus
 
 Semantic embeddings and `localvectordb`; hybrid search; OpenAI provider; in-app AI commands other than
 meeting summaries (`ask`, `assistant`, `research`, `planning`, agentic ask); web viewer (FastAPI and
-uvicorn); daemon; graph / related / stats; share / team and `@owner` / `--mine`; templates; export;
+uvicorn); daemon; graph / related / stats; `links` / `backlinks` (and the `note_links` index
+table) and `stream` (cut 2026-11-24; the search TUI's Ctrl+O pager stays); share / team and `@owner` / `--mine`; templates; export;
 attachments; aliases and pinned notes (`nb open` partial matching covers this); weekly date mode;
 nested daily paths; `todo_exclude` and per-section config; `nb link` (replaced by `nb add`).
 

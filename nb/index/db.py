@@ -14,7 +14,7 @@ _logger = logging.getLogger(__name__)
 
 # Bump on any schema change. A database at another version has its cache tables dropped
 # and rebuilt (there is no migration chain); see init_db.
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 # Cache tables: everything here is derived from files and rebuilt by `nb index`.
 CACHE_SCHEMA = """
@@ -43,18 +43,6 @@ CREATE TABLE IF NOT EXISTS note_tags (
     PRIMARY KEY (note_path, tag)
 );
 CREATE INDEX IF NOT EXISTS idx_note_tags_tag ON note_tags(tag);
-
-CREATE TABLE IF NOT EXISTS note_links (
-    source_path TEXT REFERENCES notes(path) ON DELETE CASCADE,
-    target_path TEXT,
-    display_text TEXT,
-    link_type TEXT DEFAULT 'wiki',
-    is_external INTEGER DEFAULT 0,
-    line_number INTEGER,
-    PRIMARY KEY (source_path, target_path)
-);
-CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_path);
-CREATE INDEX IF NOT EXISTS idx_note_links_external ON note_links(is_external);
 
 CREATE TABLE IF NOT EXISTS note_sections (
     note_path TEXT NOT NULL,
@@ -187,13 +175,13 @@ CACHE_TABLES = (
     "note_sections",
     "todo_tags",
     "note_tags",
-    "note_links",
     "todos",
     "notes",
     # Removed features (pre-v22 databases)
     "attachments",
     "linked_files",
     "linked_notes",
+    "note_links",  # nb links / backlinks, cut before 1.0
     "note_aliases",
     "pinned_notes",
 )

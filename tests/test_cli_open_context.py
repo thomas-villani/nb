@@ -110,6 +110,13 @@ def test_history_is_scoped_to_cwd_notebook(
     assert "repo-note" in result.output and "work-note" in result.output
 
 
+def test_retired_commands_are_gone(cli_runner: CliRunner):
+    for name in ("links", "backlinks", "stream"):
+        result = cli_runner.invoke(cli, [name])
+        assert result.exit_code != 0
+        assert "No such command" in result.output
+
+
 def test_serve_is_gone(cli_runner: CliRunner):
     result = cli_runner.invoke(cli, ["serve"])
     assert result.exit_code != 0

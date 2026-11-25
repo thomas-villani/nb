@@ -836,7 +836,7 @@ def delete_note(path: Path, notes_root: Path | None = None) -> bool:
 
     Deletes:
     - The note file from the filesystem
-    - The note record from the database (cascades to note_tags, note_links, note_views)
+    - The note record from the database (cascades to note_tags, note_views)
     - All todos from this source file
 
     Does NOT:
@@ -889,7 +889,7 @@ def delete_note(path: Path, notes_root: Path | None = None) -> bool:
     # Delete todos from this source file
     delete_todos_for_source(path)
 
-    # Delete from notes table (cascades to note_tags, note_links, note_views)
+    # Delete from notes table (cascades to note_tags, note_views)
     db.execute(
         "DELETE FROM notes WHERE path = ?",
         (normalize_path(relative_path),),

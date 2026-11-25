@@ -41,7 +41,6 @@ _logger = logging.getLogger(__name__)
 
 
 # Type alias for link tuples: (target, display, link_type, is_external)
-LinkTuple = tuple[str, str, str, bool]
 
 
 @dataclass
@@ -57,7 +56,6 @@ class NoteData:
     full_path: Path
     content: str
     mtime: float | None
-    all_links: list[LinkTuple]
     normalized_path: str
     note_id: str
     sections: list[str]
@@ -100,23 +98,6 @@ def _extract_note_data(path: Path, notes_root: Path) -> NoteData | None:
     except (OSError, UnicodeDecodeError):
         content = ""
 
-    # Extract links
-    from nb.utils.markdown import (
-        extract_all_links,
-        extract_frontmatter_links,
-        parse_note_file,
-    )
-
-    try:
-        meta, body = parse_note_file(full_path)
-        # Extract all links from body (wiki + markdown) and frontmatter
-        body_links = extract_all_links(body)
-        frontmatter_links = extract_frontmatter_links(meta)
-        all_links = body_links + frontmatter_links
-    except Exception as e:
-        _logger.warning("Failed to parse note %s: %s", path, e)
-        all_links = []
-
     # Get sections for path-based subdirectory hierarchy
     from nb.core.note_parser import get_sections_for_path
 
@@ -131,7 +112,6 @@ def _extract_note_data(path: Path, notes_root: Path) -> NoteData | None:
         full_path=full_path,
         content=content,
         mtime=mtime,
-        all_links=all_links,
         normalized_path=normalized_path,
         note_id=note_id,
         sections=sections,
@@ -173,26 +153,6 @@ def _persist_note_to_db(data: NoteData, db: Database) -> None:
         db.executemany(
             "INSERT INTO note_tags (note_path, tag) VALUES (?, ?)",
             [(data.normalized_path, tag) for tag in data.note.tags],
-        )
-
-    # Update links (using extracted links with full metadata)
-    # Use INSERT OR IGNORE to handle duplicate target links in the same note
-    db.execute("DELETE FROM note_links WHERE source_path = ?", (data.normalized_path,))
-    if data.all_links:
-        db.executemany(
-            """INSERT OR IGNORE INTO note_links
-               (source_path, target_path, display_text, link_type, is_external)
-               VALUES (?, ?, ?, ?, ?)""",
-            [
-                (
-                    data.normalized_path,
-                    target,
-                    display,
-                    link_type,
-                    1 if is_external else 0,
-                )
-                for target, display, link_type, is_external in data.all_links
-            ],
         )
 
     # Update sections (path-based subdirectory hierarchy)
@@ -765,23 +725,6 @@ def index_linked_note(
     except (OSError, UnicodeDecodeError):
         content = ""
 
-    from nb.utils.markdown import (
-        extract_all_links,
-        extract_frontmatter_links,
-        parse_note_file,
-    )
-
-    all_links: list[tuple[str, str, str, bool]] = []
-
-    try:
-        meta, body = parse_note_file(path)
-        # Extract all links from body (wiki + markdown) and frontmatter
-        body_links = extract_all_links(body)
-        frontmatter_links = extract_frontmatter_links(meta)
-        all_links = body_links + frontmatter_links
-    except Exception as e:
-        _logger.debug("Failed to parse note frontmatter %s: %s", path, e)
-
     db = get_db()
 
     note_path = db_path(path, notes_root)
@@ -815,20 +758,6 @@ def index_linked_note(
         db.executemany(
             "INSERT INTO note_tags (note_path, tag) VALUES (?, ?)",
             [(note_path, tag) for tag in note.tags],
-        )
-
-    # Update links (using extracted links with full metadata)
-    # Use INSERT OR IGNORE to handle duplicate target links in the same note
-    db.execute("DELETE FROM note_links WHERE source_path = ?", (note_path,))
-    if all_links:
-        db.executemany(
-            """INSERT OR IGNORE INTO note_links
-               (source_path, target_path, display_text, link_type, is_external)
-               VALUES (?, ?, ?, ?, ?)""",
-            [
-                (note_path, target, display, link_type, 1 if is_external else 0)
-                for target, display, link_type, is_external in all_links
-            ],
         )
 
     # Update sections for linked notes
@@ -897,7 +826,6 @@ def _index_converted_member(
         ),
     )
     db.execute("DELETE FROM note_tags WHERE note_path = ?", (note_path,))
-    db.execute("DELETE FROM note_links WHERE source_path = ?", (note_path,))
     db.execute("DELETE FROM note_sections WHERE note_path = ?", (note_path,))
     if section:
         db.execute(

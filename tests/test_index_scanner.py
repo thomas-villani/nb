@@ -198,28 +198,6 @@ Some text with #inline_tag that should NOT be indexed.
         # Inline tags in note body are NOT indexed (they caused false positives)
         assert "inline_tag" not in tag_list
 
-    def test_indexes_links(self, db_fixture, create_note):
-        notes_root = db_fixture.notes_root
-
-        content = """\
-# Note
-
-See [[other-note]] and [[path/to/note|Display]].
-"""
-        note_path = create_note("projects", "test.md", content)
-
-        index_note(note_path, notes_root)
-
-        db = get_db()
-        rel_path = normalize_path(note_path.relative_to(notes_root))
-        links = db.fetchall(
-            "SELECT target_path FROM note_links WHERE source_path = ?", (rel_path,)
-        )
-        link_list = [lnk["target_path"] for lnk in links]
-
-        assert "other-note" in link_list
-        assert "path/to/note" in link_list
-
     def test_indexes_todos(self, db_fixture, create_note):
         notes_root = db_fixture.notes_root
 
