@@ -4,7 +4,7 @@ Search is lexical only: the ``notes_fts`` table (see SCHEMA_V21 in ``nb/index/db
 external-content FTS5 index over ``notes(title, content)``, kept in sync by triggers, so
 writing a note into the ``notes`` table makes it searchable with no extra step. Ranking is
 BM25. Semantic retrieval is left to the MCP-connected agent, which can issue several keyword
-queries; see docs/simplification.md.
+queries; see docs/design/simplification.md.
 """
 
 from __future__ import annotations

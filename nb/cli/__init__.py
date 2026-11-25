@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from typing import ClassVar
 
 # Ensure stdout handles Unicode when piped (e.g., `nb show today | more`)
@@ -220,34 +219,34 @@ def cli(ctx: click.Context, show: bool, notebook: str | None) -> None:
 
 
 @cli.command("help")
-@click.pass_context
-def help_cmd(ctx):
-    """Open documentation in web browser."""
-    import webbrowser
+@click.argument("topic", required=False)
+def help_cmd(topic: str | None) -> None:
+    """Read the manual in the terminal (TOPIC: one page, e.g. todos).
 
-    from rich.console import Console
+    
+    Pages: getting-started, notebooks, dailies, todos, notes, search, meetings,
+    capture, agents, ai, configuration, migrating, commands.
 
-    console = Console()
+    
+    Examples:
+      nb help                # the whole manual, with an outline to jump around
+      nb help todos          # one page
+      nb help todos | less   # piped: the markdown itself
+    """
+    from nb.cli import manual
 
-    # Look for docs in package (installed) then dev location
-    package_docs = Path(__file__).parent.parent / "_docs" / "index.html"
-    dev_docs = (
-        Path(__file__).parent.parent.parent / "docs" / "build" / "html" / "index.html"
-    )
+    if topic is None:
+        manual.show(manual.joined_manual(), "nb manual")
+        return
+    page, candidates = manual.find_page(topic)
+    if page is None:
+        from rich.console import Console
 
-    if package_docs.exists():
-        docs_path = package_docs
-    elif dev_docs.exists():
-        docs_path = dev_docs
-    else:
-        console.print("[red]Documentation not found.[/red]")
-        console.print("[dim]Build docs with: cd docs && make html[/dim]")
+        names = ", ".join(p.name for p in (candidates or manual.load_pages()))
+        what = "Several pages match" if candidates else "No page matches"
+        Console().print(f"[yellow]{what} '{topic}':[/yellow] {names}")
         raise SystemExit(1)
-
-    # Open in browser
-    url = docs_path.as_uri()
-    console.print("[green]Opening documentation...[/green]")
-    webbrowser.open(url)
+    manual.show(manual.single_page(page), page.title)
 
 
 def main() -> None:

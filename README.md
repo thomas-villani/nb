@@ -249,6 +249,8 @@ NB_CAPTURE_TOKEN=...
 
 ## More
 
+- `nb help` reads the full manual in the terminal (`nb help todos` for one page); the pages
+  are in [`nb/docs/`](nb/docs/index.md).
 - `nb <command> --help` for every option. Shortcuts: `t` today, `y` yesterday, `o` open,
   `s` search, `l` last, `ls` list, `td` todo, `ta` todo add, `tdd` todo done, `now` todo
   --today, `nbs` notebooks, `rec` record, `c` clip, and `nbt` as a command for `nb todo`.

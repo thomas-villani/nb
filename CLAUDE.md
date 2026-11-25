@@ -25,7 +25,7 @@ uv sync --all-extras # Everything: recorder, mcp, quickcapture, dev tools, docs
 .venv/Scripts/nb.exe --help
 ```
 
-> **In progress:** `nb` is being simplified (branch `simplify`); see `docs/simplification.md`
+> **In progress:** `nb` is being simplified (branch `simplify`); see `docs/design/simplification.md`
 > for the target design and the staged plan. Stages 1 (cuts, FTS-only search, lazy CLI
 > loading), 2 (notebook model: `.nb.toml`, `nb init/add/remove`, context resolution),
 > 3 (flat per-notebook dailies, `nb week`, carry-over), 4 (scoped `nb todo`, context-aware
@@ -418,6 +418,18 @@ scaling each channel independently. Two deliberate choices:
 
 Channels below `_SILENT_RMS` are left untouched — amplifying a dead source by 20× produces
 full-scale hiss that wrecks transcription.
+
+## Docs (`nb/docs/`, `nb help`)
+
+The manual is markdown in `nb/docs/`, shipped in the package; `nb help` shows it with all2md's
+terminal viewer (`nb/cli/manual.py`), and `mkdocs.yml` builds a site from the same folder.
+
+- A new page goes in `manual.PAGES` and the mkdocs `nav`, in the same order.
+- Link between pages as `[text](page.md)` or `page.md#heading-slug`; the fragment must name one
+  heading in the whole manual, since `nb help` joins the pages into one document.
+- `nb/docs/commands.md` is generated: after changing any command's help, run
+  `.venv/Scripts/python.exe -m nb.cli.docs_ref`. `tests/test_docs.py` checks all of this.
+- The design records (`simplification.md`, `release-1.0.md`) are in `docs/design/`.
 
 ## Code Style
 

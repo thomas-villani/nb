@@ -1,7 +1,7 @@
 """`nb summarize`: AI summaries of notes.
 
 Conversational features (ask, planning, research, review) were removed in favor of the
-MCP server, where an MCP-connected agent does them better. See docs/simplification.md.
+MCP server, where an MCP-connected agent does them better. See docs/design/simplification.md.
 """
 
 from __future__ import annotations

@@ -1387,7 +1387,7 @@ def delete_note_cmd(note_ref: str, notebook: str | None, force: bool) -> None:
 
     This will also delete all todos from that note.
 
-    Note: Linked notes cannot be deleted. Use 'nb unlink' to remove them.
+    Files added with `nb add` are not deleted: `nb remove` drops them from the notebook.
 
     \b
     Examples:

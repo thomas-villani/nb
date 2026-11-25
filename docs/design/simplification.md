@@ -530,22 +530,14 @@ Carried into later stages:
 
 ## Next
 
-- Release as 1.0: version, docs overhaul and migration are planned in `docs/release-1.0.md`.
+- Release as 1.0: version, docs overhaul and migration are planned in `docs/design/release-1.0.md`.
 - Try the MCP server from Claude Code in a project, with the venv's `nb-mcp` (the one on PATH
   is the installed 0.8.2).
 - The "Later" list below.
 
 ## Later (ideas and deferred items)
 
-- **Meeting notes from notes + transcript**: pass the notes typed during a recording to
-  `generate_meeting_notes` along with the transcript, so the summary follows what the user
-  thought mattered.
-- **Speaker names**: let the user list the meeting's attendees (at start, or after), have the
-  model assign them to Deepgram's speaker numbers from the transcript, and when it can't, let
-  the user assign them by listening to a short sample of each speaker. Ambitious; check for
-  simpler diarization or naming options first. (`-s 0:Alice,1:Bob` and `-a` exist today.)
-- README and Sphinx docs are stale after stages 1–6.
-- Phone capture: the form could offer the notebook names for `@` (nb could post them on pull).
+Moved to `roadmap.md` (2026-11-25).
 
 ## Resolved
 

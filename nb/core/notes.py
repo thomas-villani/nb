@@ -864,7 +864,7 @@ def delete_note(path: Path, notes_root: Path | None = None) -> bool:
         relative_path = path.relative_to(notes_root)
     except ValueError:
         raise ValueError(
-            f"Cannot delete linked notes. Use 'nb unlink' instead: {path}"
+            f"Cannot delete a file added with nb add; use 'nb remove' to drop it: {path}"
         ) from None
 
     # Also check if it's a linked note in the database
@@ -874,7 +874,9 @@ def delete_note(path: Path, notes_root: Path | None = None) -> bool:
         (normalize_path(relative_path),),
     )
     if note_row and note_row["external"]:
-        raise ValueError("Cannot delete linked notes. Use 'nb unlink' instead.")
+        raise ValueError(
+            "Cannot delete a file added with nb add; use 'nb remove' to drop it."
+        )
 
     # Delete todos from this source file
     delete_todos_for_source(path)
@@ -939,7 +941,7 @@ def move_note(
         source_relative = source_full.relative_to(notes_root)
     except ValueError:
         raise ValueError(
-            f"Cannot move linked notes. Use 'nb unlink' first: {source_path}"
+            f"Cannot move a file added with nb add; use 'nb remove' first: {source_path}"
         ) from None
 
     # Also check if it's marked as external in the database
@@ -949,7 +951,7 @@ def move_note(
         (normalize_path(source_relative),),
     )
     if note_row and note_row["external"]:
-        raise ValueError("Cannot move linked notes. Use 'nb unlink' first.")
+        raise ValueError("Cannot move a file added with nb add; use 'nb remove' first.")
 
     # Resolve destination path
     if not dest_path.is_absolute():

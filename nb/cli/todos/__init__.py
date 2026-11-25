@@ -495,7 +495,7 @@ def _delete_todo_with_children(t, force: bool = False) -> int:
     except PermissionError as e:
         console.print(f"[red]{e}[/red]")
         console.print(
-            "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+            "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
         )
 
     return children_deleted
@@ -648,7 +648,7 @@ def todo_add(
             section = None
 
         # Use resolve_note_ref which handles:
-        # - Linked note aliases in notebook context (from 'nb link')
+        # - Member aliases in notebook context (from 'nb add')
         # - notebook/note format parsing
         # - Date-based notebooks
         # - Fuzzy matching
@@ -853,7 +853,7 @@ def todo_done(todo_id: tuple[str, ...]) -> None:
         except PermissionError as e:
             console.print(f"[red]{e}[/red]")
             console.print(
-                "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+                "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
             )
             raise SystemExit(1) from None
 
@@ -901,7 +901,7 @@ def todo_undone(todo_id: tuple[str, ...]) -> None:
         except PermissionError as e:
             console.print(f"[red]{e}[/red]")
             console.print(
-                "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+                "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
             )
             raise SystemExit(1) from None
 
@@ -962,7 +962,7 @@ def todo_start(todo_id: tuple[str, ...]) -> None:
         except PermissionError as e:
             console.print(f"[red]{e}[/red]")
             console.print(
-                "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+                "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
             )
             raise SystemExit(1) from None
 
@@ -1022,7 +1022,7 @@ def todo_pause(todo_id: tuple[str, ...]) -> None:
         except PermissionError as e:
             console.print(f"[red]{e}[/red]")
             console.print(
-                "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+                "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
             )
             raise SystemExit(1) from None
 
@@ -1123,7 +1123,7 @@ def todo_due(todo_id: tuple[str, ...], date_expr: str) -> None:
         except PermissionError as e:
             console.print(f"[red]{e}[/red]")
             console.print(
-                "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+                "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
             )
             raise SystemExit(1) from None
 
@@ -1301,7 +1301,7 @@ def todo_delete(todo_id: tuple[str, ...], force: bool) -> None:
         except PermissionError as e:
             console.print(f"[red]{e}[/red]")
             console.print(
-                "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+                "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
             )
 
 
@@ -1397,6 +1397,6 @@ def todo_mv(args: tuple[str, ...]) -> None:
     except PermissionError as e:
         console.print(f"[red]{e}[/red]")
         console.print(
-            "[dim]Hint: Use 'nb link --sync' to enable sync for external files.[/dim]"
+            "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
         )
         raise SystemExit(1) from None
