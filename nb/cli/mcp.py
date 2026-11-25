@@ -30,19 +30,19 @@ def register_mcp_commands(cli: click.Group) -> None:
     @click.pass_context
     def mcp(ctx: click.Context, profile: str | None) -> None:
         """The MCP server: your notes, todos and meetings for Claude Code, Claude
-                Desktop and other MCP clients.
+        Desktop and other MCP clients.
 
-                With no subcommand, serves over stdio (what an MCP client runs;
-        b-mcp is the
-                same). Tools act on the notebook of the directory the server starts in, like
-                the CLI, unless the agent names one.
+        With no subcommand, serves over stdio (what an MCP client runs; `nb-mcp` is
+        the same). Tools act on the notebook of the directory the server starts in,
+        like the CLI, unless the agent names one.
 
-                \b
-                Setup:
-                  claude mcp add nb -- nb-mcp          # Claude Code (user scope: add -s user)
-                  nb mcp print-config                  # JSON for Claude Desktop and others
-                  nb mcp log                           # what agents wrote
+        
+        Setup:
+          claude mcp add -s user nb -- nb-mcp   # Claude Code, every project
+          nb mcp print-config                   # JSON for Claude Desktop and others
+          nb mcp log                            # what agents wrote
         """
+
         if ctx.invoked_subcommand is None:
             from nb.mcp.server import run_server
 

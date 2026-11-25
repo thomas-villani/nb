@@ -1007,7 +1007,6 @@ def list_notes_cmd(
     - Todo count (incomplete todos in the note)
     - Last modified time
     - Note date (from frontmatter)
-    - Excluded status (if note is excluded from nb todo)
     """
     # Resolve notebook: positional argument takes precedence over option
     notebook = notebook or notebook_opt

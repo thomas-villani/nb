@@ -36,8 +36,8 @@ CONFIGURABLE_SETTINGS = {
     "llm.system_prompt": "Global system prompt for AI commands",
     "mcp.memory_notebook": "Default notebook for MCP remember() writes (default: memory)",
     "mcp.profile": "MCP tools: full (default) or memory (read tools + remember)",
-    "mcp.recall_recency_boost": "Recency boost for MCP recall (0.0-1.0, default 0.3)",
-    "mcp.recall_default_limit": "Default number of passages returned by MCP recall (default 6)",
+    "mcp.recall_recency_boost": "Recency boost for MCP search (0.0-1.0, default 0.3)",
+    "mcp.recall_default_limit": "Default number of results from MCP search (default 6)",
     "mcp.log_writes": "Log MCP agent writes to .nb/mcp.log (true/false)",
 }
 
