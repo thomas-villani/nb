@@ -49,7 +49,7 @@ class TestYesterdayCommand:
     """Tests for yesterday command."""
 
     def test_yesterday(self, cli_runner: CliRunner, mock_cli_config: Config):
-        result = cli_runner.invoke(cli, ["-s", "yesterday"])
+        result = cli_runner.invoke(cli, ["-s", "y"])  # alias of `open yesterday`
 
         assert result.exit_code == 0
 

@@ -20,9 +20,7 @@ from nb import __version__
 LAZY_COMMANDS: dict[str, tuple[str, str]] = {
     **dict.fromkeys(
         (
-            "cp",
             "delete",
-            "edit",
             "history",
             "last",
             "list",
@@ -30,11 +28,9 @@ LAZY_COMMANDS: dict[str, tuple[str, str]] = {
             "mv",
             "new",
             "open",
-            "show",
             "today",
             "week",
             "where",
-            "yesterday",
         ),
         ("nb.cli.notes", "register_note_commands"),
     ),
@@ -47,7 +43,6 @@ LAZY_COMMANDS: dict[str, tuple[str, str]] = {
     "clip": ("nb.cli.clip", "register_clip_commands"),
     "completion": ("nb.cli.completion", "register_completion_commands"),
     "config": ("nb.cli.config_cmd", "register_config_commands"),
-    "git": ("nb.cli.git", "register_git_commands"),
     "inbox": ("nb.cli.inbox", "register_inbox_commands"),
     "notebooks": ("nb.cli.notebooks", "register_notebook_commands"),
     "phone": ("nb.cli.phone", "register_phone_commands"),
@@ -86,7 +81,6 @@ class AliasedGroup(click.Group):
 
     ALIASES: ClassVar[dict[str, str]] = {
         "t": "today",
-        "y": "yesterday",
         "l": "last",
         "o": "open",
         "s": "search",
@@ -102,6 +96,9 @@ class AliasedGroup(click.Group):
         "ta": ("todo", ["add"]),  # ta -> todo add
         "tdd": ("todo", ["done"]),  # tdd -> todo done
         "now": ("todo", ["--today"]),  # now -> todo --today
+        "show": ("open", ["-s"]),  # show REF -> open -s REF
+        "edit": ("open", ["--no-prompt"]),  # edit REF -> open an existing note
+        "y": ("open", ["yesterday"]),  # y -> yesterday's daily
     }
 
     def list_commands(self, ctx: click.Context) -> list[str]:

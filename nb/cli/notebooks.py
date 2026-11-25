@@ -21,10 +21,7 @@ def register_notebook_commands(cli: click.Group) -> None:
 @click.option("--verbose", "-v", is_flag=True, help="Show note counts")
 @click.pass_context
 def notebooks_cmd(ctx: click.Context, verbose: bool) -> None:
-    """Manage notebooks.
-
-    Run without a subcommand to list all notebooks.
-    """
+    """List the registered notebooks (`nb init` adds one, `forget` unregisters it)."""
     if ctx.invoked_subcommand is None:
         _list_notebooks(verbose)
 
@@ -86,21 +83,13 @@ def _list_notebooks(verbose: bool = False) -> None:
         console.print(f"[dim]* current directory: {here.label}[/dim]")
 
 
-@notebooks_cmd.command("list")
-@click.option("--verbose", "-v", is_flag=True, help="Show details")
-def notebooks_list(verbose: bool) -> None:
-    """List all notebooks."""
-    _list_notebooks(verbose)
-
-
-@notebooks_cmd.command("remove")
+@notebooks_cmd.command("forget")
 @click.argument("name")
 @click.option("--force", "-f", is_flag=True, help="Skip confirmation")
-def notebooks_remove(name: str, force: bool) -> None:
-    """Remove a notebook from configuration.
+def notebooks_forget(name: str, force: bool) -> None:
+    """Unregister a notebook: nb stops tracking it, its files stay where they are.
 
-    Note: This only removes the notebook from nb's configuration.
-    The actual files are NOT deleted.
+    (`nb remove` is different: it drops a file added to a notebook with `nb add`.)
     """
     from nb.config import remove_notebook
 
@@ -113,10 +102,10 @@ def notebooks_remove(name: str, force: bool) -> None:
 
     if not force:
         if nb.is_external:
-            console.print(f"Remove external notebook '{name}' from configuration?")
+            console.print(f"Forget notebook '{name}'?")
             console.print(f"[dim]Path: {nb.path}[/dim]")
         else:
-            console.print(f"Remove notebook '{name}' from configuration?")
+            console.print(f"Forget notebook '{name}'?")
             console.print("[dim]Files will NOT be deleted.[/dim]")
 
         if not click.confirm("Continue?"):
@@ -124,6 +113,6 @@ def notebooks_remove(name: str, force: bool) -> None:
             return
 
     if remove_notebook(name):
-        console.print(f"[green]Removed notebook:[/green] {name}")
+        console.print(f"[green]Forgot notebook:[/green] {name} [dim](files kept)[/dim]")
     else:
-        console.print(f"[red]Failed to remove notebook:[/red] {name}")
+        console.print(f"[red]Failed to forget notebook:[/red] {name}")

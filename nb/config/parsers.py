@@ -9,7 +9,6 @@ from typing import Any
 from .models import (
     DEFAULT_NOTES_ROOT,
     ClipConfig,
-    GitConfig,
     InboxConfig,
     KanbanBoardConfig,
     KanbanColumnConfig,
@@ -245,17 +244,6 @@ def _parse_inbox_config(data: dict[str, Any] | None) -> InboxConfig:
         default_notebook=data.get("default_notebook", "bookmarks"),
         auto_summarize=data.get("auto_summarize", True),
         raindrop=_parse_raindrop_config(data.get("raindrop")),
-    )
-
-
-def _parse_git_config(data: dict[str, Any] | None) -> GitConfig:
-    """Parse git configuration."""
-    if data is None:
-        return GitConfig()
-    return GitConfig(
-        enabled=data.get("enabled", False),
-        auto_commit=data.get("auto_commit", True),
-        commit_message_template=data.get("commit_message_template", "Update {path}"),
     )
 
 

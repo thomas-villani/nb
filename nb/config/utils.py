@@ -28,9 +28,6 @@ CONFIGURABLE_SETTINGS = {
     "inbox.auto_summarize": "Auto-generate AI summary when clipping (true/false, default: true)",
     "inbox.raindrop.collection": "Raindrop collection to pull from (default: nb-inbox)",
     "inbox.raindrop.auto_archive": "Move items to archive after clipping (true/false)",
-    "git.enabled": "Enable git integration (true/false)",
-    "git.auto_commit": "Auto-commit after note changes (true/false)",
-    "git.commit_message_template": "Commit message template (supports {path}, {notebook}, {title}, {date})",
     "llm.models.smart": "Model for complex tasks (e.g., claude-sonnet-5-5)",
     "llm.models.fast": "Model for simple tasks (e.g., claude-haiku-5-5)",
     "llm.base_url": "Custom API endpoint URL (for proxies)",
@@ -259,11 +256,6 @@ def get_config_value(key: str) -> Any:
         attr = parts[2]
         if hasattr(config.inbox.raindrop, attr):
             return getattr(config.inbox.raindrop, attr)
-    elif parts[0] == "git" and len(parts) == 2:
-        # Git setting
-        attr = parts[1]
-        if hasattr(config.git, attr):
-            return getattr(config.git, attr)
     elif parts[0] == "llm" and len(parts) == 2:
         # LLM setting
         attr = parts[1]
@@ -425,17 +417,6 @@ def set_config_value(key: str, value: str) -> bool:
             config.inbox.raindrop.auto_archive = parse_bool_strict(
                 value, "inbox.raindrop.auto_archive"
             )
-        else:
-            return False
-    elif parts[0] == "git" and len(parts) == 2:
-        # Git setting
-        attr = parts[1]
-        if attr == "enabled":
-            config.git.enabled = parse_bool_strict(value, "git.enabled")
-        elif attr == "auto_commit":
-            config.git.auto_commit = parse_bool_strict(value, "git.auto_commit")
-        elif attr == "commit_message_template":
-            config.git.commit_message_template = value if value else "Update {path}"
         else:
             return False
     elif parts[0] == "llm" and len(parts) == 2:

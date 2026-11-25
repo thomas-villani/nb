@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 
 import click
@@ -22,7 +22,6 @@ from nb.cli.utils import (
 from nb.config import get_config
 from nb.core.notes import (
     append_to_daily_note,
-    copy_note,
     create_note,
     delete_note,
     ensure_daily_note,
@@ -36,20 +35,16 @@ from nb.utils.fuzzy import UserCancelled
 def register_note_commands(cli: click.Group) -> None:
     """Register all note-related commands with the CLI."""
     cli.add_command(today)
-    cli.add_command(yesterday)
     cli.add_command(week)
     cli.add_command(last_note)
     cli.add_command(history_cmd)
     cli.add_command(open_date)
-    cli.add_command(show_note)
     cli.add_command(new_note)
-    cli.add_command(edit_note)
     cli.add_command(log_to_note)
     cli.add_command(list_notes_cmd)
     cli.add_command(delete_note_cmd)
     cli.add_command(where_cmd)
     cli.add_command(mv_cmd)
-    cli.add_command(cp_cmd)
 
 
 _DAILY_NOTEBOOK_HELP = (
@@ -149,23 +144,6 @@ def today(ctx: click.Context, notebook: str | None, all_notebooks: bool) -> None
 
     pull_from_phone_quietly()
     _open_daily(ctx, date.today(), notebook, all_notebooks)
-
-
-@click.command()
-@click.option(
-    "--notebook", "-n", help=_DAILY_NOTEBOOK_HELP, shell_complete=complete_notebook
-)
-@click.option(
-    "--all",
-    "-a",
-    "all_notebooks",
-    is_flag=True,
-    help="Show every notebook's daily for yesterday.",
-)
-@click.pass_context
-def yesterday(ctx: click.Context, notebook: str | None, all_notebooks: bool) -> None:
-    """Open yesterday's daily note (see `nb today`)."""
-    _open_daily(ctx, date.today() - timedelta(days=1), notebook, all_notebooks)
 
 
 @click.command(context_settings={"ignore_unknown_options": True})
@@ -642,7 +620,7 @@ def history_cmd(
 
 
 @click.command("open")
-@click.argument("note_ref", shell_complete=complete_note_ref)
+@click.argument("note_ref", required=False, shell_complete=complete_note_ref)
 @click.option(
     "--notebook",
     "-n",
@@ -650,15 +628,30 @@ def history_cmd(
     shell_complete=complete_notebook,
 )
 @click.option(
+    "--show",
+    "-s",
+    "show_flag",
+    is_flag=True,
+    help="Print the note instead of opening the editor (also: nb show)",
+)
+@click.option(
     "--no-prompt",
     is_flag=True,
-    help="Don't prompt to create if note doesn't exist",
+    help="Don't prompt to create if note doesn't exist (also: nb edit)",
 )
 @click.pass_context
 def open_date(
-    ctx: click.Context, note_ref: str, notebook: str | None, no_prompt: bool
+    ctx: click.Context,
+    note_ref: str | None,
+    notebook: str | None,
+    show_flag: bool,
+    no_prompt: bool,
 ) -> None:
-    """Open a note by date or name.
+    """Open a note by date or name (today's daily when omitted).
+
+    `nb show REF` is `nb open -s REF` (print it), `nb edit REF` is
+    `nb open --no-prompt REF` (open only an existing note), and `nb y` opens
+    yesterday's daily.
 
     \b
     NOTE_REF can be:
@@ -675,6 +668,8 @@ def open_date(
 
     \b
     Examples:
+      nb open                     # Today's daily
+      nb show friday              # Print Friday's daily
       nb open last                # Open the last modified note
       nb open last -n work        # Open last modified note in 'work' notebook
       nb open friday              # Friday's daily in the current notebook
@@ -692,7 +687,9 @@ def open_date(
 
     from nb.core.notes import create_note
 
-    show = ctx.obj and ctx.obj.get("show")
+    show = show_flag or bool(ctx.obj and ctx.obj.get("show"))
+    if note_ref is None:
+        note_ref = "today"
 
     # Handle "last" as a special case - open the most recently modified note
     if note_ref.lower() == "last":
@@ -746,53 +743,6 @@ def open_date(
             raise SystemExit(1)
     else:
         console.print("[dim]Cancelled.[/dim]")
-
-
-@click.command("show")
-@click.argument("note_ref", required=False, shell_complete=complete_note_ref)
-@click.option(
-    "--notebook",
-    "-n",
-    help="Notebook to show the note from",
-    shell_complete=complete_notebook,
-)
-def show_note(note_ref: str | None, notebook: str | None) -> None:
-    """Print a note to the console.
-
-    \b
-    NOTE_REF can be:
-    - A date like "2025-11-26" or "nov 26"
-    - A relative date like "friday" or "last monday"
-    - A note name (with -n: a note in that notebook)
-    - A notebook/note path: "work/myproject", "work/friday"
-    - A linked note alias (when used with -n for the linked note's notebook)
-    - A path to a note file
-    - Omitted to show today's note
-
-    \b
-    Examples:
-      nb show                     # Show today's daily note
-      nb show friday              # Show Friday's daily note
-      nb show -n work             # Show today's note in work notebook
-      nb show friday -n work      # Show Friday in work notebook
-      nb show myproject -n ideas  # Show ideas/myproject.md
-      nb show mytodo -n nbcli     # Show linked note 'mytodo' in notebook 'nbcli'
-    """
-    # Default to today if no note_ref provided
-    if note_ref is None:
-        note_ref = "today"
-
-    try:
-        path = resolve_note_ref(note_ref, notebook=notebook, create_daily=True)
-    except UserCancelled:
-        console.print("[dim]Cancelled.[/dim]")
-        raise SystemExit(1) from None
-
-    if not path:
-        console.print(f"[red]Could not resolve note: {note_ref}[/red]")
-        raise SystemExit(1)
-
-    print_note(path)
 
 
 @click.command("new")
@@ -869,24 +819,6 @@ def new_note(
             open_note(note_path)
         else:
             raise SystemExit(1) from None
-
-
-@click.command("edit")
-@click.argument("note_ref", shell_complete=complete_note_ref)
-@click.option(
-    "--notebook", "-n", help="Notebook to look in", shell_complete=complete_notebook
-)
-def edit_note(note_ref: str, notebook: str | None) -> None:
-    """Open an existing note in the editor (matched as in `nb open`, never created)."""
-    try:
-        path = resolve_note_ref(note_ref, notebook=notebook)
-    except UserCancelled:
-        console.print("[dim]Cancelled.[/dim]")
-        raise SystemExit(1) from None
-    if path is None or not path.exists():
-        console.print(f"[red]Note not found:[/red] {note_ref}")
-        raise SystemExit(1)
-    open_note(path)
 
 
 @click.command("log")
@@ -1628,70 +1560,6 @@ def mv_cmd(source_ref: str, dest_ref: str, force: bool) -> None:
         )
         console.print(
             f"[green]Moved:[/green] {source_display} -> {get_display_path(result)}"
-        )
-    except FileNotFoundError as e:
-        console.print(f"[red]{e}[/red]")
-        raise SystemExit(1) from None
-    except FileExistsError as e:
-        console.print(f"[red]{e}[/red]")
-        raise SystemExit(1) from None
-    except ValueError as e:
-        console.print(f"[red]{e}[/red]")
-        raise SystemExit(1) from None
-
-
-@click.command("cp")
-@click.argument("source_ref", shell_complete=complete_note_ref)
-@click.argument("dest_ref")
-def cp_cmd(source_ref: str, dest_ref: str) -> None:
-    """Copy a note to a new location.
-
-    SOURCE_REF and DEST_REF can be:
-    - notebook/note format (e.g., work/template -> work/new-project)
-    - Just a note name with notebook context
-    - A date (that day's daily)
-
-    Copying a note will:
-    - Create a copy at the new location
-    - Index the new note
-    - Generate new todo IDs for the copy (since IDs include the file path)
-
-    \b
-    Examples:
-      nb cp work/template work/new-project
-      nb cp daily/friday archive/2025-01-10
-      nb cp mytemplate work/myproject        # Copy to work/
-    """
-    from nb.cli.utils import get_display_path
-
-    config = get_config()
-
-    # Resolve source path
-    try:
-        source_path = resolve_note_ref(source_ref)
-    except UserCancelled:
-        console.print("[dim]Cancelled.[/dim]")
-        raise SystemExit(1) from None
-
-    if not source_path:
-        console.print(f"[red]Could not resolve source note: {source_ref}[/red]")
-        raise SystemExit(1)
-
-    # Parse destination - could be notebook/note or just notebook
-    dest_parts = dest_ref.split("/", 1)
-    if len(dest_parts) == 1:
-        # Just a name, put in same notebook as source
-        dest_path = source_path.parent / f"{dest_ref}.md"
-    else:
-        # Full notebook/note path
-        dest_path = config.notes_root / f"{dest_ref}.md"
-
-    source_display = get_display_path(source_path)
-
-    try:
-        result = copy_note(source_path, dest_path, notes_root=config.notes_root)
-        console.print(
-            f"[green]Copied:[/green] {source_display} -> {get_display_path(result)}"
         )
     except FileNotFoundError as e:
         console.print(f"[red]{e}[/red]")

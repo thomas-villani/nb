@@ -58,9 +58,6 @@ def ensure_daily(dt: date, notebook: str | None = None) -> Path:
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(daily_template(dt), encoding="utf-8")
-        from nb.core.git import auto_commit_file
-
-        auto_commit_file(path, notes_root=_config.get_config().notes_root)
     return path
 
 

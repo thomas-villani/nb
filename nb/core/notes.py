@@ -85,11 +85,6 @@ def create_note(
     # Write file
     full_path.write_text(content, encoding="utf-8")
 
-    # Git auto-commit for new note
-    from nb.core.git import auto_commit_file
-
-    auto_commit_file(full_path, notes_root=notes_root)
-
     return full_path
 
 
@@ -738,11 +733,6 @@ def _reindex_note_after_edit(path: Path, notes_root: Path) -> None:
 
     index_note(path, notes_root)
 
-    # Git auto-commit for edited note
-    from nb.core.git import auto_commit_file
-
-    auto_commit_file(path, notes_root=notes_root)
-
 
 def list_notes(
     notebook: str | None = None, notes_root: Path | None = None
@@ -899,11 +889,6 @@ def delete_note(path: Path, notes_root: Path | None = None) -> bool:
     # Delete the file from filesystem
     path.unlink()
 
-    # Git auto-commit for deleted note
-    from nb.core.git import auto_commit_file
-
-    auto_commit_file(path, notes_root=notes_root)
-
     return True
 
 
@@ -1011,93 +996,6 @@ def move_note(
     source_full.unlink()
 
     # Index at new location
-    index_note(dest_full, notes_root=notes_root)
-
-    # Git auto-commit for moved note (commits both deletion and creation)
-    config = get_config()
-    if config.git.enabled and config.git.auto_commit:
-        from nb.core.git import commit_all, is_git_repo
-
-        if is_git_repo(notes_root):
-            try:
-                dest_rel = dest_full.relative_to(notes_root)
-                commit_all(
-                    f"Move {source_relative} -> {dest_rel}", notes_root=notes_root
-                )
-            except Exception as e:
-                print(f"Warning: Git auto-commit failed: {e}", file=sys.stderr)
-
-    return dest_full
-
-
-def copy_note(
-    source_path: Path,
-    dest_path: Path,
-    notes_root: Path | None = None,
-) -> Path:
-    """Copy a note from source to destination.
-
-    Copies the file content and indexes the new note.
-
-    Args:
-        source_path: Path to the source note (absolute or relative to notes_root)
-        dest_path: Path for the destination (absolute or relative to notes_root)
-        notes_root: Override notes root directory
-
-    Returns:
-        Absolute path to the copied note.
-
-    Raises:
-        FileNotFoundError: If source doesn't exist
-        FileExistsError: If destination already exists
-
-    """
-    from nb.index.scanner import index_note
-
-    if notes_root is None:
-        notes_root = get_config().notes_root
-
-    # Resolve source path
-    if not source_path.is_absolute():
-        source_full = notes_root / source_path
-    else:
-        source_full = source_path
-
-    if not source_full.exists():
-        raise FileNotFoundError(f"Note not found: {source_path}")
-
-    # Resolve destination path
-    if not dest_path.is_absolute():
-        dest_full = notes_root / dest_path
-    else:
-        dest_full = dest_path
-
-    # Ensure destination is within notes_root
-    try:
-        dest_full.relative_to(notes_root)
-    except ValueError:
-        raise ValueError(
-            f"Destination must be within notes root: {dest_path}"
-        ) from None
-
-    # Ensure .md extension
-    if dest_full.suffix.lower() != ".md":
-        dest_full = dest_full.with_suffix(".md")
-
-    # Check if destination exists
-    if dest_full.exists():
-        raise FileExistsError(f"Destination already exists: {dest_path}")
-
-    # Read source content
-    content = source_full.read_text(encoding="utf-8")
-
-    # Create destination directory structure
-    dest_full.parent.mkdir(parents=True, exist_ok=True)
-
-    # Write to destination
-    dest_full.write_text(content, encoding="utf-8")
-
-    # Index at new location (new todo IDs since path differs)
     index_note(dest_full, notes_root=notes_root)
 
     return dest_full

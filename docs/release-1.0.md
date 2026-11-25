@@ -35,7 +35,9 @@ pre-1.0, the jump to 1.0.0 also says what is true: this is the design we intend 
 
 - ~~The `@due` date bug~~, ~~`nb notebooks create/merge`~~, ~~`nb history` scoping~~: done
   2026-11-24 (see "Resolved" in `simplification.md`).
-- A last audit of the command set, so the docs describe the final one.
+- ~~A last audit of the command set~~: done 2026-11-24.
+- `nb help` opens the docs in a browser, but nothing publishes them yet: point it at the
+  README until they're hosted, or drop it.
 - Run the rest of `test-checklist.md`, including MCP from Claude Code.
 - Re-measure the startup times in "Performance" for the release notes.
 
@@ -48,12 +50,12 @@ TECHNICAL-OVERVIEW. Most of it is about cut features. The aim is less, and harde
 |---|---|
 | `README.md` | Rewrite to roughly 300 lines: what nb is, install, the model (home base, notebooks anywhere, context from the cwd), a day with it (today/todo/triage/week), search and open, meetings, phone capture, MCP, config and API keys. Link to the docs for the rest. |
 | `docs/source/commands/*.rst` | Generate the command reference from the Click help with `sphinx-click`, one page per group, so it can't drift from the code. The hand-written pages become short guides around it. |
-| `daemon.rst`, `sharing.rst` | Delete (cut features). |
+| `daemon.rst`, `sharing.rst`, `git.rst` | Delete (cut features). |
 | `ai.rst` | Shrink to `nb summarize` and meeting summaries. |
 | `management.rst` | Becomes "Notebooks": `init`, `add`, `remove`, members, `.nb.toml`, context resolution. |
 | `inbox.rst` | Raindrop plus phone capture (fold in `nb/phone/README.md`'s user parts). |
 | `mcp.rst` | Rewrite: setup in Claude Code / Desktop, scoping, the tools, profiles, the log. |
-| `git.rst`, `recording.rst`, `search.rst`, `todos.rst`, `notes.rst` | Rewrite against the new behavior. |
+| `recording.rst`, `search.rst`, `todos.rst`, `notes.rst` | Rewrite against the new behavior. |
 | `reference/*.rst` | Check config keys against `Config` (drop `date_based`, `todo_exclude`, embeddings, web, daemon); note format and todo syntax mostly stand. |
 | `best-practices.rst` | Becomes "Workflows": a notebook in a code repo, meetings, capture from the phone, working with an agent. |
 | `docs/generate_examples.py` | Drop the kanban and stats renders (cut), regenerate the rest. |

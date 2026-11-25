@@ -150,17 +150,6 @@ class InboxConfig:
 
 
 @dataclass
-class GitConfig:
-    """Configuration for git integration."""
-
-    enabled: bool = False  # Master switch for git integration
-    auto_commit: bool = True  # Auto-commit after note changes
-    commit_message_template: str = (
-        "Update {path}"  # Supports {path}, {notebook}, {title}, {date}
-    )
-
-
-@dataclass
 class LLMModelConfig:
     """Configuration for LLM model selection per use case."""
 
@@ -299,7 +288,6 @@ class Config:
     recorder: RecorderConfig = field(default_factory=RecorderConfig)
     clip: ClipConfig = field(default_factory=ClipConfig)
     inbox: InboxConfig = field(default_factory=InboxConfig)
-    git: GitConfig = field(default_factory=GitConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
     mcp: McpConfig = field(default_factory=McpConfig)
     date_format: str = "%Y-%m-%d"

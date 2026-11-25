@@ -122,7 +122,7 @@ The MCP server applies the same rules using the client's working directory, plus
 | `nb add <path> [-s section] [--copy] [--no-recursive] [--no-sync]` | Replaces `nb link add`. Writes to `.nb.toml`. |
 | `nb remove <path\|alias>` | Removes a reference member (never deletes the source). |
 | `nb notebooks` | Lists registered notebooks with paths and member counts. |
-| `nb today [--all]` / `nb yesterday` / `nb open friday` | Per-notebook dailies; `--all` shows every notebook's entry for the date. |
+| `nb today [--all]` / `nb y` / `nb open friday` | Per-notebook dailies; `--all` shows every notebook's entry for the date. |
 | `nb week [-1] [--all]` | New. Concatenated view of the week's dailies. |
 | `nb new <title>` | Arbitrary note in the current notebook/section. |
 | `nb open <ref>` | Partial-path matching (see below). |
@@ -145,7 +145,9 @@ The MCP server applies the same rules using the client's working directory, plus
 Semantic embeddings and `localvectordb`; hybrid search; OpenAI provider; in-app AI commands other than
 meeting summaries (`ask`, `assistant`, `research`, `planning`, agentic ask); web viewer (FastAPI and
 uvicorn); daemon; graph / related / stats; `links` / `backlinks` (and the `note_links` index
-table) and `stream` (cut 2026-11-24; the search TUI's Ctrl+O pager stays); share / team and `@owner` / `--mine`; templates; export;
+table) and `stream` (cut 2026-11-24; the search TUI's Ctrl+O pager stays); `nb git` and
+auto-commit (the `git:` config section); `nb cp`; `nb todo review/cp/all-done/completed`;
+`nb notebooks list` (plain `nb notebooks`) and `nb yesterday` (`nb y` = `nb open yesterday`); share / team and `@owner` / `--mine`; templates; export;
 attachments; aliases and pinned notes (`nb open` partial matching covers this); weekly date mode;
 nested daily paths; `todo_exclude` and per-section config; `nb link` (replaced by `nb add`).
 
@@ -553,6 +555,9 @@ Carried into later stages:
   destination notebook when the recording stops, not when it starts.
 - `nb grep` stays: it is the exact-match/regex tool, complementary to ranked FTS `nb search`.
 - `nb notebooks create/merge` are gone (2026-11-24): `nb init` makes a notebook.
+- `nb show` / `nb edit` are aliases: `nb open -s` and `nb open --no-prompt`; `nb open` with no
+  argument opens today's daily.
+- `nb notebooks remove` is now `nb notebooks forget` (it unregisters; `nb remove` drops a member).
 - `nb history` follows the context notebook like `nb last`, `--all` for every notebook.
 - Due dates (2026-11-24): a note's `@due()` must be a real date (`YYYY-MM-DD`, optionally
   `HH:MM`). `@due(friday)` in a file is plain text, since a relative word would drift as the note

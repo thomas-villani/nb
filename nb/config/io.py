@@ -15,7 +15,6 @@ from .models import (
     DEFAULT_EDITOR,
     ClipConfig,
     Config,
-    GitConfig,
     InboxConfig,
     LLMConfig,
     LLMModelConfig,
@@ -26,7 +25,6 @@ from .models import (
 )
 from .parsers import (
     _parse_clip_config,
-    _parse_git_config,
     _parse_inbox_config,
     _parse_kanban_boards,
     _parse_llm_config,
@@ -105,7 +103,6 @@ def load_config(config_path: Path | None = None) -> Config:
     recorder_config = _parse_recorder_config(data.get("recorder"))
     clip_config = _parse_clip_config(data.get("clip"))
     inbox_config = _parse_inbox_config(data.get("inbox"))
-    git_config = _parse_git_config(data.get("git"))
     llm_config = _parse_llm_config(data.get("llm"))
     mcp_config = _parse_mcp_config(data.get("mcp"))
     date_format = data.get("date_format", "%Y-%m-%d")
@@ -126,7 +123,6 @@ def load_config(config_path: Path | None = None) -> Config:
         recorder=recorder_config,
         clip=clip_config,
         inbox=inbox_config,
-        git=git_config,
         llm=llm_config,
         mcp=mcp_config,
         date_format=date_format,
@@ -265,10 +261,6 @@ def save_config(config: Config) -> None:
     if raindrop_data:
         inbox_data["raindrop"] = raindrop_data
 
-    # Git: only non-default values
-    git_defaults = GitConfig()
-    git_data = _serialize_dataclass_fields(config.git, defaults=git_defaults)
-
     # MCP: only non-default values
     mcp_defaults = McpConfig()
     mcp_data = _serialize_dataclass_fields(config.mcp, defaults=mcp_defaults)
@@ -341,8 +333,6 @@ def save_config(config: Config) -> None:
         data["clip"] = clip_data
     if inbox_data:
         data["inbox"] = inbox_data
-    if git_data:
-        data["git"] = git_data
     if llm_data:
         data["llm"] = llm_data
     if mcp_data:

@@ -30,7 +30,6 @@ from .models import (
     DEFAULT_NOTES_ROOT,
     ClipConfig,
     Config,
-    GitConfig,
     InboxConfig,
     KanbanBoardConfig,
     KanbanColumnConfig,
@@ -111,7 +110,6 @@ __all__ = [
     # Models
     "ClipConfig",
     "Config",
-    "GitConfig",
     "InboxConfig",
     "KanbanBoardConfig",
     "KanbanColumnConfig",

@@ -44,7 +44,7 @@ class TestNotebooksList:
 
 
 class TestNotebooksRemove:
-    """Tests for 'nb notebooks remove' command."""
+    """Tests for 'nb notebooks forget' command."""
 
     def test_remove_notebook_with_force(
         self, cli_runner: CliRunner, mock_cli_config: Config
@@ -52,9 +52,9 @@ class TestNotebooksRemove:
         """Test removing a notebook with -f flag."""
         _register("removeme")
 
-        result = cli_runner.invoke(cli, ["notebooks", "remove", "removeme", "-f"])
+        result = cli_runner.invoke(cli, ["notebooks", "forget", "removeme", "-f"])
         assert result.exit_code == 0
-        assert "Removed" in result.output
+        assert "Forgot" in result.output
 
     def test_remove_notebook_with_confirmation(
         self, cli_runner: CliRunner, mock_cli_config: Config
@@ -63,14 +63,14 @@ class TestNotebooksRemove:
         _register("confirm")
 
         # Cancel removal
-        result = cli_runner.invoke(cli, ["notebooks", "remove", "confirm"], input="n\n")
+        result = cli_runner.invoke(cli, ["notebooks", "forget", "confirm"], input="n\n")
         assert "Cancelled" in result.output
 
     def test_remove_nonexistent_notebook(
         self, cli_runner: CliRunner, mock_cli_config: Config
     ):
         """Test removing a notebook that doesn't exist."""
-        result = cli_runner.invoke(cli, ["notebooks", "remove", "nonexistent", "-f"])
+        result = cli_runner.invoke(cli, ["notebooks", "forget", "nonexistent", "-f"])
         assert result.exit_code == 1
         assert "not found" in result.output.lower()
 
@@ -82,7 +82,7 @@ class TestNotebooksRemove:
         note_path = mock_cli_config.notes_root / "preserve" / "note.md"
         note_path.write_text("# Preserved Note\n")
 
-        cli_runner.invoke(cli, ["notebooks", "remove", "preserve", "-y"])
+        cli_runner.invoke(cli, ["notebooks", "forget", "preserve", "-y"])
 
         # Files should still exist
         assert note_path.exists()
@@ -90,7 +90,7 @@ class TestNotebooksRemove:
 
 def test_create_and_merge_are_gone(cli_runner: CliRunner, mock_cli_config: Config):
     """`nb init` replaces `notebooks create`; `merge` was cut."""
-    for sub in ("create", "merge"):
+    for sub in ("create", "merge", "list", "remove"):
         result = cli_runner.invoke(cli, ["notebooks", sub, "x"])
         assert result.exit_code != 0
         assert "No such command" in result.output

@@ -111,10 +111,26 @@ def test_history_is_scoped_to_cwd_notebook(
 
 
 def test_retired_commands_are_gone(cli_runner: CliRunner):
-    for name in ("links", "backlinks", "stream"):
+    for name in ("links", "backlinks", "stream", "git", "cp", "yesterday"):
         result = cli_runner.invoke(cli, [name])
         assert result.exit_code != 0
         assert "No such command" in result.output
+
+
+def test_retired_todo_subcommands_are_gone(cli_runner: CliRunner):
+    for sub in ("review", "cp", "all-done", "completed"):
+        result = cli_runner.invoke(cli, ["todo", sub])
+        assert result.exit_code != 0
+        assert "No such command" in result.output
+
+
+def test_show_is_open_dash_s(cli_runner: CliRunner, mock_cli_config: Config):
+    (mock_cli_config.notes_root / "work" / "plan.md").write_text(
+        "the plan\n", encoding="utf-8"
+    )
+    result = cli_runner.invoke(cli, ["show", "plan"])
+    assert result.exit_code == 0, result.output
+    assert "the plan" in result.output
 
 
 def test_serve_is_gone(cli_runner: CliRunner):

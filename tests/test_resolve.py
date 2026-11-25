@@ -196,7 +196,9 @@ class TestCommands:
     ):
         note = _write(mock_cli_config.notes_root / "projects" / "roadmap-2027.md")
         opened = []
-        monkeypatch.setattr("nb.cli.notes.open_note", lambda p, **k: opened.append(p))
+        monkeypatch.setattr(
+            "nb.cli.notes.open_or_show_note", lambda p, **k: opened.append(p)
+        )
         monkeypatch.chdir(tmp_path)
         result = cli_runner.invoke(cli, ["edit", "roadmap"])
         assert result.exit_code == 0, result.output

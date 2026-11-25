@@ -1277,59 +1277,6 @@ def move_todo(
     return new_todo
 
 
-def copy_todo(
-    todo_id: str,
-    dest_path: Path,
-    section: str | None = None,
-    notes_root: Path | None = None,
-) -> Todo:
-    """Copy a todo to a destination note.
-
-    The original todo remains unchanged. The copied todo will get a new ID
-    since IDs include the source path.
-
-    Args:
-        todo_id: The ID of the todo to copy
-        dest_path: Path to the destination note
-        section: Optional section heading in destination
-        notes_root: Override notes root directory
-
-    Returns:
-        The new Todo object at the destination.
-
-    Raises:
-        ValueError: If todo not found
-
-    """
-    from nb.index.todos_repo import get_todo_by_id
-
-    if notes_root is None:
-        notes_root = get_config().notes_root
-
-    # Look up the todo
-    todo = get_todo_by_id(todo_id)
-    if not todo:
-        raise ValueError(f"Todo not found: {todo_id}")
-
-    source_path = todo.source.path
-    if not source_path:
-        raise ValueError(f"Todo has no source path: {todo_id}")
-
-    # Get the raw todo line
-    raw_line = get_todo_raw_line(
-        source_path,
-        todo.line_number,
-        expected_content=todo.content,
-    )
-    if not raw_line:
-        raise ValueError(f"Could not find todo in source file: {todo_id}")
-
-    # Add to destination (don't delete from source)
-    new_todo = add_raw_todo_to_note(raw_line, dest_path, section, notes_root)
-
-    return new_todo
-
-
 def move_todos_batch(
     todo_ids: list[str],
     dest_path: Path,
@@ -1409,56 +1356,6 @@ def move_todos_batch(
     # Add all to destination
     new_todos: list[Todo] = []
     for _todo, raw_line in todos_to_move:
-        new_todo = add_raw_todo_to_note(raw_line, dest_path, section, notes_root)
-        new_todos.append(new_todo)
-
-    return new_todos
-
-
-def copy_todos_batch(
-    todo_ids: list[str],
-    dest_path: Path,
-    section: str | None = None,
-    notes_root: Path | None = None,
-) -> list[Todo]:
-    """Copy multiple todos to a destination note.
-
-    Args:
-        todo_ids: List of todo IDs to copy
-        dest_path: Path to the destination note
-        section: Optional section heading in destination
-        notes_root: Override notes root directory
-
-    Returns:
-        List of new Todo objects at the destination.
-
-    Raises:
-        ValueError: If any todo not found
-
-    """
-    from nb.index.todos_repo import get_todo_by_id
-
-    if notes_root is None:
-        notes_root = get_config().notes_root
-
-    new_todos: list[Todo] = []
-    for todo_id in todo_ids:
-        todo = get_todo_by_id(todo_id)
-        if not todo:
-            raise ValueError(f"Todo not found: {todo_id}")
-
-        source_path = todo.source.path
-        if not source_path:
-            raise ValueError(f"Todo has no source path: {todo_id}")
-
-        raw_line = get_todo_raw_line(
-            source_path,
-            todo.line_number,
-            expected_content=todo.content,
-        )
-        if not raw_line:
-            raise ValueError(f"Could not find todo in source file: {todo_id}")
-
         new_todo = add_raw_todo_to_note(raw_line, dest_path, section, notes_root)
         new_todos.append(new_todo)
 
