@@ -351,6 +351,22 @@ class TestInboxCLI:
             result = cli_runner.invoke(cli, ["inbox", "list", "-c", "gone"])
             assert result.exit_code == 1
 
+    def test_inbox_pull_skip_comes_back_and_drop_does_not(
+        self, mock_cli_config: Config, cli_runner: CliRunner
+    ):
+        """Neither key touches Raindrop, even with auto_archive on (the default)."""
+        client = MagicMock()
+        client.list_items.return_value = [_item(1, "Later"), _item(2, "Dupe")]
+        with patch("nb.core.inbox.RaindropClient", return_value=client):
+            result = cli_runner.invoke(
+                cli, ["inbox", "pull", "--no-ai"], input=chr(10).join("sd") + chr(10)
+            )
+            assert "0 clipped, 2 skipped" in result.output, result.output
+            result = cli_runner.invoke(cli, ["inbox", "list"])
+
+        assert "Later" in result.output and "Dupe" not in result.output
+        client.archive_item.assert_not_called()
+
     def test_inbox_clear_only_marks_items_handled(
         self, mock_cli_config: Config, cli_runner: CliRunner
     ):

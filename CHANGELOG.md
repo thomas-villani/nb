@@ -37,6 +37,7 @@ A redesign around one idea: everything is scoped to the project you're in. Noteb
 - A failed re-index after editing a note no longer ends in a traceback
 - `nb inbox list` covers every configured collection; it always asked for `nb-inbox` (rc2)
 - `nb inbox clear` marks what's pending as handled in nb, in every configured collection, and no longer archives anything in Raindrop (rc2)
+- `d` at the `nb inbox pull` prompt drops a bookmark for good, also without archiving it; `s` skips it for now (rc3)
 - `nb inbox list` and `pull` look past bookmarks already handled to find pending ones (rc2)
 
 ## Dependencies

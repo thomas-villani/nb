@@ -211,9 +211,9 @@ def pull_items(
     Interactive mode commands:
       Enter     - Clip to default/specified notebook
       <name>    - Clip to different notebook
-      s         - Skip this item
+      s         - Skip for now (offered again next time)
       q         - Quit processing
-      d         - Mark as duplicate and skip
+      d         - Drop it for good (duplicate); Raindrop is unchanged
       ?         - Show help
 
     \b
@@ -401,31 +401,25 @@ def pull_items(
                     total_skipped += 1
                     continue
                 elif response == "d":
-                    console.print("   [dim]Marked as duplicate, skipped.[/dim]")
+                    console.print("   [dim]Dropped.[/dim]")
                     record_clipped_item(
                         item.id,
                         item.url,
                         item.title,
                         None,
-                        skipped=True,
-                        archived=coll_archive,
+                        cleared=True,
                         raindrop_tags=item.tags,
                         raindrop_note=item.note,
                         collection_name=coll_config.name,
                     )
-                    if coll_archive:
-                        try:
-                            client.archive_item(item.id)
-                        except Exception:
-                            pass  # Ignore archive errors for duplicates
                     total_skipped += 1
                     continue
                 elif response == "?":
                     console.print("\n[bold]Commands:[/bold]")
                     console.print("  [cyan]Enter[/cyan]  - Clip to default notebook")
                     console.print("  [cyan]<name>[/cyan] - Clip to specified notebook")
-                    console.print("  [cyan]s[/cyan]      - Skip this item")
-                    console.print("  [cyan]d[/cyan]      - Mark as duplicate and skip")
+                    console.print("  [cyan]s[/cyan]      - Skip for now")
+                    console.print("  [cyan]d[/cyan]      - Drop it for good")
                     console.print("  [cyan]q[/cyan]      - Quit\n")
                     # Re-prompt for this item
                     continue

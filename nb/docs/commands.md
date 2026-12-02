@@ -590,9 +590,9 @@ Usage: nb inbox pull [OPTIONS]
   Interactive mode commands:
     Enter     - Clip to default/specified notebook
     <name>    - Clip to different notebook
-    s         - Skip this item
+    s         - Skip for now (offered again next time)
     q         - Quit processing
-    d         - Mark as duplicate and skip
+    d         - Drop it for good (duplicate); Raindrop is unchanged
     ?         - Show help
 
   Examples:
