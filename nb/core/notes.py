@@ -359,58 +359,37 @@ def get_note_details_batch(
 
     """
     from nb.index.db import get_db
+    from nb.index.scanner import db_path
+    from nb.utils.hashing import normalize_path
 
     if notes_root is None:
         notes_root = get_config().notes_root
+    if not paths:
+        return {}
 
     db = get_db()
-    result: dict[Path, NoteDetails] = {}
+    placeholders = ",".join("?" * len(paths))
 
-    if not paths:
-        return result
-
-    # Convert to relative paths for database lookup
-    rel_paths = []
-    path_map: dict[str, Path] = {}  # rel_path -> abs_path
-    for p in paths:
-        try:
-            rel = p.relative_to(notes_root)
-            rel_str = str(rel)
-            rel_paths.append(rel_str)
-            path_map[rel_str] = p
-        except ValueError:
-            continue
-
-    if not rel_paths:
-        return result
-
-    # Query note details
-    placeholders = ",".join("?" * len(rel_paths))
+    # Notes are stored by db_path, todo sources by absolute path
     note_rows = db.fetchall(
-        f"""SELECT path, mtime, date
-            FROM notes WHERE path IN ({placeholders})""",
-        tuple(rel_paths),
+        f"SELECT path, mtime, date FROM notes WHERE path IN ({placeholders})",
+        tuple(db_path(p, notes_root) for p in paths),
     )
-
-    # Query todo counts
-    todo_counts = db.fetchall(
-        f"""SELECT source_path, COUNT(*) as count
-            FROM todos
+    todo_rows = db.fetchall(
+        f"""SELECT source_path, COUNT(*) AS count FROM todos
             WHERE source_path IN ({placeholders}) AND completed = 0
             GROUP BY source_path""",
-        tuple(rel_paths),
+        tuple(normalize_path(p) for p in paths),
     )
+    notes_by_path = {row["path"]: row for row in note_rows}
+    todo_counts = {row["source_path"]: row["count"] for row in todo_rows}
 
-    # Build todo count map
-    todo_count_map = {row["source_path"]: row["count"] for row in todo_counts}
-
-    # Build result
-    for row in note_rows:
-        rel_path = row["path"]
-        if rel_path in path_map:
-            abs_path = path_map[rel_path]
-            result[abs_path] = NoteDetails(
-                todo_count=todo_count_map.get(rel_path, 0),
+    result: dict[Path, NoteDetails] = {}
+    for p in paths:
+        row = notes_by_path.get(db_path(p, notes_root))
+        if row:
+            result[p] = NoteDetails(
+                todo_count=todo_counts.get(normalize_path(p), 0),
                 mtime=row["mtime"],
                 note_date=row["date"],
             )

@@ -127,3 +127,16 @@ def test_invalid_frontmatter_is_indexed(
     assert result.exit_code == 0, result.output
     row = get_db().fetchone("SELECT title FROM notes WHERE path = ?", ("work/bad.md",))
     assert row["title"] == "Zebra"
+
+
+def test_list_details(cli_runner: CliRunner, mock_cli_config: Config, tmp_path):
+    """Todo counts and dates show, in notes_root and for notebooks outside it."""
+    repo = tmp_path / "outside"
+    repo.mkdir()
+    mock_cli_config.notebooks.append(NotebookConfig(name="outside", path=repo))
+    for note in (mock_cli_config.notes_root / "work" / "a.md", repo / "b.md"):
+        note.write_text("# X@- [ ] one@- [ ] two@".replace("@", chr(10)), "utf-8")
+
+    for name in ("work", "outside"):
+        result = cli_runner.invoke(cli, ["list", name, "--details"])
+        assert "2 todos" in result.output and "just now" in result.output, result.output
