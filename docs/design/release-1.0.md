@@ -18,16 +18,16 @@ pre-1.0, the jump to 1.0.0 also says what is true: this is the design we intend 
 
 ### Release steps
 
-1. Finish "Before 1.0" below.
-2. The CHANGELOG entry: a short "what changed" summary, **Breaking**
+1. ~~Finish "Before 1.0" below.~~ The rest of the checklist continues in daily use.
+2. (Done 2026-12-02.) The CHANGELOG entry: a short "what changed" summary, **Breaking**
    (layout, config, the cut commands, MCP names and profile default), **New** (notebooks
    anywhere, context, scoped todos, triage, `nb week`, phone capture, the MCP tool set, the
    recording screen), and a pointer to the migration notes. The 0.8.0–0.8.2 entries are missing
    too; fill them in briefly from `git log v0.7.0..v0.8.2`.
-3. Drop the "In progress" block from CLAUDE.md, the `nb-daemon` mentions, and the stale
+3. (Done.) Drop the "In progress" block from CLAUDE.md, the `nb-daemon` mentions, and the stale
    `localvectordb` entry in `[tool.uv.sources]`.
-4. `bump-my-version bump major` (0.8.2 -> 1.0.0; commits and tags `v1.0.0`). Note that it
-   rewrites `docs/source/conf.py` too.
+4. `bump-my-version bump major` (0.8.2 -> 1.0.0; commits and tags `v1.0.0`). It doesn't touch `uv.lock`:
+   bump with `--no-commit --no-tag`, run `uv lock`, then commit and tag.
 5. `git checkout main && git merge --no-ff simplify`, push `main` and the tag.
 6. `uv build`, then the cutover in "Migration" below.
 
@@ -41,7 +41,7 @@ Don't run `uv build` before the bump: at 0.8.2 it overwrites the rollback wheel 
 - ~~A last audit of the command set~~: done 2026-11-24.
 - ~~`nb help` opening a browser~~: it reads the manual in the terminal now.
 - Run the rest of `test-checklist.md`, including MCP from Claude Code.
-- Re-measure the startup times in "Performance" for the release notes.
+- ~~Re-measure the startup times~~: 2026-12-02, `nb --version` ~145 ms, `nb todo --help` ~290 ms.
 
 ## Docs overhaul (done 2026-11-25)
 

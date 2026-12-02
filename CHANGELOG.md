@@ -1,3 +1,61 @@
+# v1.0.0 - 2026-12-02
+
+A redesign around one idea: everything is scoped to the project you're in. Notebooks are directories anywhere on disk, each with its own dailies and todos, and most of what went unused is gone. There is no automatic migration: see `nb help migrating` (`nb/docs/migrating.md`). The design is in `docs/design/simplification.md`.
+
+## Breaking
+
+- **Layout**: notebooks are directories with a `.nb.toml`, registered in `config.yaml`. Dailies are flat and per notebook (`<notebook>/daily/YYYY-MM-DD.md`); week and year folders and weekly mode are gone
+- **Commands follow the working directory**: inside a notebook they act on it; outside, on the default notebook. `-n notebook[/section]` overrides, and `--all` covers everything where it applies
+- **Todos**: `nb todo` shows the general list plus the current project. `todo_exclude` and `@owner` are gone. In a note, `@due()` counts only as a real date; relative input (`@due(friday)`) is turned into a date when you add a todo, and indexing no longer rewrites files
+- **`nb add` adds files to a notebook**; appending text is `nb log --plain`. `nb link` / `nb unlink` are `nb add` / `nb remove`
+- **Search is full-text only** (SQLite FTS5, BM25): no embeddings, no Ollama, no localvectordb
+- **AI**: Anthropic is the only provider; `nb summarize` is the one AI command left, next to meeting notes and bookmark summaries
+- **MCP**: started with `nb-mcp` or `nb mcp` (`nb serve` is gone). `recall` is `search`, `read_note` is `read`, and the default profile is `full`
+- **Removed**: the web viewer, the daemon, `nb git`, sharing and teams, graph and stats, `nb stream`, `nb links`, `nb backlinks`, `nb cp`, `nb tldr`, templates, export, attachments, aliases and pinned notes, `nb notebooks create/merge/list`, `nb todo review/cp/all-done/completed`
+- **Renamed**: `nb notebooks remove` is `nb notebooks forget`. `nb show`, `nb edit` and `nb y` are now aliases of `nb open`
+- `nb history` covers the current notebook; `--all` for every one
+
+## New
+
+- `nb init`, `nb add`, `nb remove`: make any folder a notebook and include outside files; PDF, Word, PowerPoint and other documents are converted to text for search
+- `nb today` lists todos still open from earlier dailies; `nb week` and `--all` views
+- Context-aware `nb todo add`, `nb todo triage` for the general list, and an interactive viewer grouped by scope
+- `nb open` matches in stages (name, date, prefix, part of the path, title), with a picker and "did you mean"
+- Transcripts and clips go to the notebook you're in; `nb transcribe` takes video and asks before transcribing a file again
+- A new recording screen: live levels, a no-signal warning, and notes saved as you type
+- Phone capture (`nb phone`) through a Cloudflare Worker
+- An MCP tool set of 16 tools scoped like the CLI, with a log of what agents wrote
+- `nb summarize` sends a whole notebook or tag as one request, trimming long notes to fit
+- The manual is markdown in `nb/docs/`, read in the terminal with `nb help`
+- Faster: commands load only their own module (`nb todo --help` ~290 ms, was ~880 ms), and refreshes cost one stat per unchanged file
+
+## Fixes
+
+- Notes with invalid YAML frontmatter are indexed (frontmatter ignored) instead of skipped, and no longer crash `nb add --copy`
+- `nb list`, `nb last` and `nb history` refresh the index first
+- `nb list --details` shows todo counts and dates on Windows and for notebooks outside the notes root
+- A failed re-index after editing a note no longer ends in a traceback
+
+## Dependencies
+
+- Requires all2md >= 1.19, rich >= 15 and, for MCP, fastmcp >= 3.4.10. GitPython and localvectordb are no longer used; wijjit comes from PyPI
+
+# v0.8.2 - 2026-07-28
+
+- [6451210] The built-in daily notebook honors `date_based: weekly`, with appends going into the right day's section
+- [df771c8] Update the localvectordb dependency
+
+# v0.8.1 - 2026-07-21
+
+- [68a1610] `nb record` captures system audio with WASAPI loopback instead of Stereo Mix, so headphones and Bluetooth work; also re-binds when the output device changes, opens WASAPI mics, stops dropping audio, and normalizes levels
+- [48f546b] Multiplayer notebooks: shared notebooks over git and todo ownership (removed in 1.0)
+
+# v0.8.0 - 2026-06-22
+
+- [a4bcd02] MCP memory server (`nb serve --mcp`)
+- [d72bc02] Windows quick-capture tray app (`nb quickcapture`)
+- [11e346e] `nb record recover` rebuilds a note from an existing transcript
+
 # v0.7.0 - 2026-06-16
 
 Major overhaul of `nb web`: the viewer moves from the stdlib `http.server` to a FastAPI + uvicorn backend and gains a true WYSIWYG editor, date/calendar views, a dark/light theme, richer home cards, a reworked todos page, and a performance-scoped knowledge graph. Markdown files remain the source of truth and the on-disk index stays a rebuildable cache. The only net-new runtime dependencies are `fastapi` and `uvicorn` (pip-only); the frontend is still a no-build vanilla-JS app and works fully offline.

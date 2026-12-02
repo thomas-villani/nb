@@ -25,14 +25,6 @@ uv sync --all-extras # Everything: recorder, mcp, quickcapture, dev tools, docs
 .venv/Scripts/nb.exe --help
 ```
 
-> **In progress:** `nb` is being simplified (branch `simplify`); see `docs/design/simplification.md`
-> for the target design and the staged plan. Stages 1 (cuts, FTS-only search, lazy CLI
-> loading), 2 (notebook model: `.nb.toml`, `nb init/add/remove`, context resolution),
-> 3 (flat per-notebook dailies, `nb week`, carry-over), 4 (scoped `nb todo`, context-aware
-> `todo add`, `nb todo triage`, no `todo_exclude`), 5 (the staged `nb open` resolver), 6
-> (transcripts routed to the context notebook), 7 (the MCP tool set) and 8 (phone capture) are
-> done. See "Next" and "Later" in that doc.
-
 ## Architecture
 
 ```
