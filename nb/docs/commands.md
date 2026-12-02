@@ -489,13 +489,13 @@ Usage: nb inbox [OPTIONS] COMMAND [ARGS]...
     nb inbox pull --auto             # Clip all to configured notebooks
     nb inbox pull -c research        # Only pull from 'research' collection
     nb inbox sync                    # Sync tag/note changes from Raindrop
-    nb inbox clear                   # Archive all without clipping
+    nb inbox clear                   # Drop what's pending without clipping
 
 Options:
   --help  Show this message and exit.
 
 Commands:
-  clear    Archive all items in inbox without clipping.
+  clear    Drop what's pending from the list, without clipping it.
   history  Show history of clipped inbox items.
   list     List pending items in the Raindrop inbox.
   pull     Pull and clip items from Raindrop inbox.
@@ -507,20 +507,21 @@ Commands:
 ```text
 Usage: nb inbox clear [OPTIONS]
 
-  Archive all items in inbox without clipping.
+  Drop what's pending from the list, without clipping it.
 
-  Moves all items from the inbox collection to Raindrop's Archive. Useful for clearing
-  out items you've already read or don't need.
+  Marks every pending bookmark (in all configured collections, or just -c) as handled in
+  nb, so `nb inbox list` and `nb inbox pull` no longer offer it. Nothing changes in
+  Raindrop. Use --all on those commands to see cleared items again.
 
   Examples:
-    nb inbox clear              # Archive all items (with confirmation)
-    nb inbox clear -f           # Archive without confirmation
-    nb inbox clear -l 10        # Archive only 10 items
-    nb inbox clear -c reading   # Clear 'reading' collection
+    nb inbox clear              # Clear everything pending (with confirmation)
+    nb inbox clear -f           # Without confirmation
+    nb inbox clear -l 10        # Only the 10 newest per collection
+    nb inbox clear -c reading   # Only the 'reading' collection
 
 Options:
   -c, --collection TEXT  Raindrop collection name
-  -l, --limit INTEGER    Maximum items to archive
+  -l, --limit INTEGER    Clear at most this many per collection, newest first
   -f, --force            Skip confirmation
   --help                 Show this message and exit.
 ```
@@ -552,8 +553,9 @@ Usage: nb inbox list [OPTIONS]
 
   List pending items in the Raindrop inbox.
 
-  Shows bookmarks waiting to be clipped from your Raindrop collection. Already-clipped
-  items are hidden by default (use --all to show them).
+  Shows bookmarks waiting to be clipped from your Raindrop collections (every configured
+  one, or just -c). Already-clipped items are hidden by default (use --all to show
+  them).
 
   Examples:
     nb inbox list              # Show up to 20 pending items
@@ -564,7 +566,7 @@ Usage: nb inbox list [OPTIONS]
 Options:
   -l, --limit INTEGER    Maximum items to show
   -c, --collection TEXT  Raindrop collection name
-  -a, --all              Include already-clipped items
+  -a, --all              Include already clipped or cleared items
   --help                 Show this message and exit.
 ```
 
@@ -606,7 +608,7 @@ Usage: nb inbox pull [OPTIONS]
 Options:
   -n, --notebook TEXT    Notebook to clip items to (overrides collection mapping)
   --auto                 Clip all items without prompting
-  -a, --all              Include already-clipped items
+  -a, --all              Include already clipped or cleared items
   -l, --limit INTEGER    Maximum items to process per collection
   -c, --collection TEXT  Specific Raindrop collection (default: all configured)
   -t, --tag TEXT         Additional tags (repeatable)

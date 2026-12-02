@@ -229,7 +229,7 @@ nb inbox pull              # Interactive: clip from all collections
 nb inbox pull --auto       # Clip all without prompting
 nb inbox pull -c research  # Only pull from 'research' collection
 nb inbox sync              # Sync tag/note changes from Raindrop
-nb inbox clear             # Archive all without clipping
+nb inbox clear             # Mark what's pending as handled in nb (Raindrop unchanged)
 nb inbox history           # Show clipping history
 ```
 

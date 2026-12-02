@@ -211,6 +211,20 @@ class TestInboxDatabase:
         assert items[0]["title"] == "Page 4"
 
 
+def _item(item_id: int, title: str):
+    from nb.core.inbox.raindrop import RaindropItem
+
+    return RaindropItem(
+        id=item_id,
+        url=f"https://example.com/{item_id}",
+        title=title,
+        excerpt=None,
+        tags=[],
+        created=datetime.now(),
+        collection_id=1,
+    )
+
+
 class TestInboxCLI:
     """Test inbox CLI commands."""
 
@@ -294,10 +308,10 @@ class TestInboxCLI:
             ),
         ]
 
-        # Patch list_inbox_items at the source module
-        with patch("nb.core.inbox.raindrop.list_inbox_items", return_value=mock_items):
-            with patch("nb.core.inbox.list_inbox_items", return_value=mock_items):
-                result = cli_runner.invoke(cli, ["inbox", "list"])
+        client = MagicMock()
+        client.list_items.return_value = mock_items
+        with patch("nb.core.inbox.RaindropClient", return_value=client):
+            result = cli_runner.invoke(cli, ["inbox", "list"])
 
         assert result.exit_code == 0
         assert "Inbox:" in result.output
@@ -305,43 +319,74 @@ class TestInboxCLI:
         assert "Article 1" in result.output
         assert "Blog Post" in result.output
 
-    def test_inbox_clear_with_mocked_api(
+    def test_inbox_list_covers_configured_collections(
         self, mock_cli_config: Config, cli_runner: CliRunner
     ):
-        """Test inbox clear with mocked Raindrop API."""
-        from nb.core.inbox.raindrop import RaindropItem
+        """It asked for the legacy default (nb-inbox) even with collections set."""
+        from nb.config.models import RaindropCollectionConfig
+        from nb.core.inbox import RaindropAPIError
 
-        cli_runner.invoke(cli, ["index"])
-
-        mock_items = [
-            RaindropItem(
-                id=1,
-                url="https://example.com/page",
-                title="Page to Archive",
-                excerpt=None,
-                tags=[],
-                created=datetime.now(),
-                collection_id=100,
-            ),
+        mock_cli_config.inbox.raindrop.collections = [
+            RaindropCollectionConfig(name=n, notebook="work")
+            for n in ("research", "reading", "gone")
         ]
 
-        mock_client = MagicMock()
-        mock_client.archive_item.return_value = True
+        def fake(collection_name, limit=50, page=0):
+            if collection_name == "gone":
+                raise RaindropAPIError("Collection not found: gone")
+            return [_item(len(collection_name), f"From {collection_name}")]
 
-        with patch("nb.core.inbox.raindrop.list_inbox_items", return_value=mock_items):
-            with patch("nb.core.inbox.list_inbox_items", return_value=mock_items):
-                with patch(
-                    "nb.core.inbox.raindrop.RaindropClient", return_value=mock_client
-                ):
-                    with patch(
-                        "nb.core.inbox.RaindropClient", return_value=mock_client
-                    ):
-                        result = cli_runner.invoke(cli, ["inbox", "clear", "-f"])
+        client = MagicMock()
+        client.list_items.side_effect = fake
+        with patch("nb.core.inbox.RaindropClient", return_value=client):
+            result = cli_runner.invoke(cli, ["inbox", "list"])
+            assert result.exit_code == 0, result.output
+            assert "From research" in result.output and "From reading" in result.output
+            assert "Collection not found: gone" in result.output
 
-        assert result.exit_code == 0
-        assert "Done:" in result.output
-        assert "1 archived" in result.output
-        mock_client.archive_item.assert_called_once_with(1)
+            result = cli_runner.invoke(cli, ["inbox", "list", "-c", "reading"])
+            assert "From reading" in result.output
+            assert "From research" not in result.output
+
+            result = cli_runner.invoke(cli, ["inbox", "list", "-c", "gone"])
+            assert result.exit_code == 1
+
+    def test_inbox_clear_only_marks_items_handled(
+        self, mock_cli_config: Config, cli_runner: CliRunner
+    ):
+        """Every page, in nb only: Raindrop is untouched, clipped notes keep their record."""
+        from nb.core.inbox import (
+            get_clipped_item,
+            get_duplicate_warning,
+            record_clipped_item,
+        )
+
+        items = [_item(n, f"Page {n}") for n in range(1, 61)]
+        record_clipped_item(1, items[0].url, "Page 1", "bookmarks/page-1.md")
+
+        client = MagicMock()
+        client.list_items.side_effect = lambda collection_name, limit=50, page=0: items[
+            page * limit : (page + 1) * limit
+        ]
+        with patch("nb.core.inbox.RaindropClient", return_value=client):
+            # Declining changes nothing
+            cli_runner.invoke(cli, ["inbox", "clear"], input="n")
+            assert get_clipped_item(60) is None
+
+            result = cli_runner.invoke(cli, ["inbox", "clear", "-f"])
+            assert result.exit_code == 0, result.output
+            assert "Cleared 59 items" in result.output
+
+            # A new bookmark is still found behind the cleared ones
+            items.append(_item(61, "Later"))
+            result = cli_runner.invoke(cli, ["inbox", "list", "-l", "5"])
+            assert "1 item" in result.output and "Later" in result.output
+            result = cli_runner.invoke(cli, ["inbox", "list", "--all"])
+            assert "Page 2" in result.output
+
+        assert {name for name, _, _ in client.method_calls} == {"list_items"}
+        assert get_clipped_item(1)["note_path"] == "bookmarks/page-1.md"
+        assert get_duplicate_warning(items[1].url) is None
 
 
 class TestInboxConfigParsing:

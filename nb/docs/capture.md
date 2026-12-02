@@ -81,7 +81,7 @@ nb inbox pull                 # clip, asking about each item
 nb inbox pull --auto          # clip everything
 nb inbox pull -c research     # one collection
 nb inbox sync                 # bring tag and note changes over from Raindrop
-nb inbox clear                # archive everything without clipping
+nb inbox clear                # drop what's pending without clipping (Raindrop is unchanged)
 nb inbox history
 ```
 

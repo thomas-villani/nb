@@ -35,7 +35,7 @@ def inbox() -> None:
       nb inbox pull --auto             # Clip all to configured notebooks
       nb inbox pull -c research        # Only pull from 'research' collection
       nb inbox sync                    # Sync tag/note changes from Raindrop
-      nb inbox clear                   # Archive all without clipping
+      nb inbox clear                   # Drop what's pending without clipping
     """
     pass
 
@@ -44,13 +44,17 @@ def inbox() -> None:
 @click.option("--limit", "-l", default=20, help="Maximum items to show")
 @click.option("--collection", "-c", help="Raindrop collection name")
 @click.option(
-    "--all", "-a", "show_all", is_flag=True, help="Include already-clipped items"
+    "--all",
+    "-a",
+    "show_all",
+    is_flag=True,
+    help="Include already clipped or cleared items",
 )
 def list_items(limit: int, collection: str | None, show_all: bool) -> None:
     """List pending items in the Raindrop inbox.
 
-    Shows bookmarks waiting to be clipped from your Raindrop collection.
-    Already-clipped items are hidden by default (use --all to show them).
+    Shows bookmarks waiting to be clipped from your Raindrop collections
+    (every configured one, or just -c). Already-clipped items are hidden by default (use --all to show them).
 
     \b
     Examples:
@@ -63,44 +67,58 @@ def list_items(limit: int, collection: str | None, show_all: bool) -> None:
     from nb.core.inbox import (
         RaindropAPIError,
         RaindropAuthError,
+        RaindropClient,
         get_duplicate_warning,
-        is_item_clipped,
-        list_inbox_items,
+        list_pending_items,
     )
 
     config = get_config()
 
-    try:
-        items = list_inbox_items(collection=collection, limit=limit)
-    except RaindropAuthError as e:
-        console.print(f"[red]Authentication error:[/red] {e}")
-        console.print("[dim]Set RAINDROP_API_KEY environment variable[/dim]")
-        raise SystemExit(1) from None
-    except RaindropAPIError as e:
-        console.print(f"[red]API error:[/red] {e}")
-        raise SystemExit(1) from None
-
-    # Filter out already-clipped items unless --all is specified
-    if not show_all:
-        original_count = len(items)
-        items = [item for item in items if not is_item_clipped(item.id)]
-        filtered_count = original_count - len(items)
+    if collection:
+        names = [collection]
     else:
-        filtered_count = 0
+        names = [
+            c.name
+            for c in config.inbox.raindrop.get_all_collections(
+                config.inbox.default_notebook
+            )
+        ]
+
+    client: RaindropClient | None = None
+    items = []
+    failed = filtered_count = 0
+    for name in names:
+        try:
+            client = client or RaindropClient()
+            if show_all:
+                items += client.list_items(collection_name=name, limit=limit)
+            else:
+                pending, handled = list_pending_items(client, name, limit)
+                items += pending
+                filtered_count += handled
+        except RaindropAuthError as e:
+            console.print(f"[red]Authentication error:[/red] {e}")
+            console.print("[dim]Set RAINDROP_API_KEY environment variable[/dim]")
+            raise SystemExit(1) from None
+        except RaindropAPIError as e:
+            console.print(f"[red]API error for collection '{name}':[/red] {e}")
+            failed += 1
+    if failed == len(names):
+        raise SystemExit(1)
 
     if not items:
-        coll_name = collection or config.inbox.raindrop.collection
+        where = ", ".join(f"'{n}'" for n in names)
         if filtered_count > 0:
             console.print(
-                f"[dim]No new items in '{coll_name}' collection ({filtered_count} already clipped).[/dim]"
+                f"[dim]No new items in {where} ({filtered_count} already clipped or cleared).[/dim]"
             )
         else:
-            console.print(f"[dim]No items in '{coll_name}' collection.[/dim]")
+            console.print(f"[dim]No items in {where}.[/dim]")
         return
 
     header = f"\n[bold]Inbox:[/bold] {len(items)} item{'s' if len(items) != 1 else ''}"
     if filtered_count > 0:
-        header += f" [dim]({filtered_count} already clipped, hidden)[/dim]"
+        header += f" [dim]({filtered_count} already clipped or cleared, hidden)[/dim]"
     console.print(header + "\n")
 
     for i, item in enumerate(items, 1):
@@ -116,7 +134,12 @@ def list_items(limit: int, collection: str | None, show_all: bool) -> None:
         )
 
         console.print(f"[cyan]{i:>3}.[/cyan] [bold]{item.title}[/bold]")
-        console.print(f"     [dim]{domain}[/dim] {tags_str}")
+        source = (
+            f" · {item.collection_name}"
+            if len(names) > 1 and item.collection_name
+            else ""
+        )
+        console.print(f"     [dim]{domain}{source}[/dim] {tags_str}")
 
         if dup_warning:
             console.print(f"     [yellow]⚠ {dup_warning}[/yellow]")
@@ -140,7 +163,11 @@ def list_items(limit: int, collection: str | None, show_all: bool) -> None:
 )
 @click.option("--auto", is_flag=True, help="Clip all items without prompting")
 @click.option(
-    "--all", "-a", "show_all", is_flag=True, help="Include already-clipped items"
+    "--all",
+    "-a",
+    "show_all",
+    is_flag=True,
+    help="Include already clipped or cleared items",
 )
 @click.option(
     "--limit", "-l", default=10, help="Maximum items to process per collection"
@@ -210,7 +237,7 @@ def pull_items(
         RaindropAuthError,
         RaindropClient,
         get_duplicate_warning,
-        is_item_clipped,
+        list_pending_items,
         record_clipped_item,
     )
 
@@ -286,25 +313,23 @@ def pull_items(
                 console.print(f"  - {nb.name}")
 
         try:
-            items = client.list_items(collection_name=coll_config.name, limit=limit)
+            if show_all:
+                items = client.list_items(collection_name=coll_config.name, limit=limit)
+                filtered_count = 0
+            else:
+                items, filtered_count = list_pending_items(
+                    client, coll_config.name, limit
+                )
         except RaindropAPIError as e:
             console.print(
                 f"[red]API error for collection '{coll_config.name}':[/red] {e}"
             )
             continue
 
-        # Filter out already-clipped items unless --all is specified
-        if not show_all:
-            original_count = len(items)
-            items = [item for item in items if not is_item_clipped(item.id)]
-            filtered_count = original_count - len(items)
-        else:
-            filtered_count = 0
-
         if not items:
             if filtered_count > 0:
                 console.print(
-                    f"[dim]No new items in '{coll_config.name}' ({filtered_count} already clipped).[/dim]"
+                    f"[dim]No new items in '{coll_config.name}' ({filtered_count} already clipped or cleared).[/dim]"
                 )
             else:
                 console.print(f"[dim]No items in '{coll_config.name}'.[/dim]")
@@ -316,7 +341,7 @@ def pull_items(
         )
         header += f"\n{len(items)} item{'s' if len(items) != 1 else ''} pending"
         if filtered_count > 0:
-            header += f" [dim]({filtered_count} already clipped)[/dim]"
+            header += f" [dim]({filtered_count} already clipped or cleared)[/dim]"
         console.print(header + "\n")
 
         for i, item in enumerate(items, 1):
@@ -507,20 +532,26 @@ def pull_items(
 
 @inbox.command("clear")
 @click.option("--collection", "-c", help="Raindrop collection name")
-@click.option("--limit", "-l", default=50, help="Maximum items to archive")
+@click.option(
+    "--limit",
+    "-l",
+    type=int,
+    help="Clear at most this many per collection, newest first",
+)
 @click.option("--force", "-f", is_flag=True, help="Skip confirmation")
-def clear_inbox(collection: str | None, limit: int, force: bool) -> None:
-    """Archive all items in inbox without clipping.
+def clear_inbox(collection: str | None, limit: int | None, force: bool) -> None:
+    """Drop what's pending from the list, without clipping it.
 
-    Moves all items from the inbox collection to Raindrop's Archive.
-    Useful for clearing out items you've already read or don't need.
+    Marks every pending bookmark (in all configured collections, or just -c) as
+    handled in nb, so `nb inbox list` and `nb inbox pull` no longer offer it. Nothing
+    changes in Raindrop. Use --all on those commands to see cleared items again.
 
     \b
     Examples:
-      nb inbox clear              # Archive all items (with confirmation)
-      nb inbox clear -f           # Archive without confirmation
-      nb inbox clear -l 10        # Archive only 10 items
-      nb inbox clear -c reading   # Clear 'reading' collection
+      nb inbox clear              # Clear everything pending (with confirmation)
+      nb inbox clear -f           # Without confirmation
+      nb inbox clear -l 10        # Only the 10 newest per collection
+      nb inbox clear -c reading   # Only the 'reading' collection
     """
     from rich.prompt import Confirm
 
@@ -529,71 +560,70 @@ def clear_inbox(collection: str | None, limit: int, force: bool) -> None:
         RaindropAPIError,
         RaindropAuthError,
         RaindropClient,
-        list_inbox_items,
+        list_pending_items,
         record_clipped_item,
     )
 
-    config = get_config()
+    inbox_config = get_config().inbox
+    if collection:
+        names = [collection]
+    else:
+        names = [
+            c.name
+            for c in inbox_config.raindrop.get_all_collections(
+                inbox_config.default_notebook
+            )
+        ]
 
-    try:
-        items = list_inbox_items(collection=collection, limit=limit)
-        client = RaindropClient()
-    except RaindropAuthError as e:
-        console.print(f"[red]Authentication error:[/red] {e}")
-        raise SystemExit(1) from None
-    except RaindropAPIError as e:
-        console.print(f"[red]API error:[/red] {e}")
-        raise SystemExit(1) from None
+    client: RaindropClient | None = None
+    pending = []
+    failed = 0
+    for name in names:
+        try:
+            client = client or RaindropClient()
+            items, _ = list_pending_items(client, name, limit)
+        except RaindropAuthError as e:
+            console.print(f"[red]Authentication error:[/red] {e}")
+            raise SystemExit(1) from None
+        except RaindropAPIError as e:
+            console.print(f"[red]API error for collection '{name}':[/red] {e}")
+            failed += 1
+            continue
+        if items:
+            pending.append((name, items))
+    if failed == len(names):
+        raise SystemExit(1)
 
-    if not items:
-        coll_name = collection or config.inbox.raindrop.collection
-        console.print(f"[dim]No items in '{coll_name}' collection.[/dim]")
+    if not pending:
+        console.print("[dim]Nothing pending.[/dim]")
         return
 
-    console.print(
-        f"\n[bold]Found {len(items)} item{'s' if len(items) != 1 else ''} to archive[/bold]\n"
-    )
-
-    # Show first few items
-    for item in items[:5]:
-        console.print(f"  • {item.title}")
-    if len(items) > 5:
-        console.print(f"  [dim]... and {len(items) - 5} more[/dim]")
+    for name, items in pending:
+        console.print(f"[bold]{name}[/bold]: {len(items)} pending")
+        for item in items[:5]:
+            console.print(f"  • {item.title}")
+        if len(items) > 5:
+            console.print(f"  [dim]... and {len(items) - 5} more[/dim]")
 
     if not force:
-        if not Confirm.ask("\nArchive all items without clipping?", default=False):
+        question = "Clear these without clipping? (Raindrop is not changed)"
+        if not Confirm.ask(question, default=False):
             console.print("[dim]Cancelled.[/dim]")
             return
 
-    console.print()
-
-    archived_count = 0
-    error_count = 0
-
-    for item in items:
-        try:
-            client.archive_item(item.id)
+    count = 0
+    for name, items in pending:
+        for item in items:
             record_clipped_item(
                 item.id,
                 item.url,
                 item.title,
                 None,
-                skipped=True,
-                archived=True,
+                cleared=True,
+                collection_name=name,
             )
-            console.print(
-                f"[dim]Archived: {item.title[:50]}...[/dim]"
-                if len(item.title) > 50
-                else f"[dim]Archived: {item.title}[/dim]"
-            )
-            archived_count += 1
-        except Exception as e:
-            console.print(f"[red]Error archiving {item.title}: {e}[/red]")
-            error_count += 1
-
-    console.print(
-        f"\n[bold]Done:[/bold] {archived_count} archived, {error_count} errors"
-    )
+            count += 1
+    console.print(f"[green]Cleared {count} item{'s' if count != 1 else ''}.[/green]")
 
 
 @inbox.command("history")
