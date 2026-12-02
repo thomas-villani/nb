@@ -12,8 +12,10 @@ pre-1.0, the jump to 1.0.0 also says what is true: this is the design we intend 
 
 - 0.8.2 stays the last of the old line. No `0.8.x` maintenance branch: the old notes stay plain
   markdown, readable without `nb`, and the 0.8.2 wheel in `dist/` reinstalls it if needed.
-- No release candidates. The trial (`~/notes-trial` with the venv's `nb`) is the pre-release.
-  `bump-my-version`'s `parse` doesn't handle `rc` suffixes anyway.
+- Release candidates (decided 2026-12-02, while the repo is private): the first 1.0.0 build is
+  rc1 (tag `v1.0.0rc1`; its wheel and `nb --version` say 1.0.0), then rc2 and so on from daily
+  use. Name the version explicitly: `bump-my-version bump --new-version 1.0.0rc3`, and 1.0.0
+  for the release. Building 1.0.0 overwrites rc1's wheel in `dist/`.
 - Merge `simplify` into `main` with `--no-ff`, so the stage commits stay readable in history.
 
 ### Release steps
@@ -26,7 +28,7 @@ pre-1.0, the jump to 1.0.0 also says what is true: this is the design we intend 
    too; fill them in briefly from `git log v0.7.0..v0.8.2`.
 3. (Done.) Drop the "In progress" block from CLAUDE.md, the `nb-daemon` mentions, and the stale
    `localvectordb` entry in `[tool.uv.sources]`.
-4. `bump-my-version bump major` (0.8.2 -> 1.0.0; commits and tags `v1.0.0`). It doesn't touch `uv.lock`:
+4. `bump-my-version bump --new-version 1.0.0` (commits and tags `v1.0.0`). It doesn't touch `uv.lock`:
    bump with `--no-commit --no-tag`, run `uv lock`, then commit and tag.
 5. `git checkout main && git merge --no-ff simplify`, push `main` and the tag.
 6. `uv build`, then the cutover in "Migration" below.

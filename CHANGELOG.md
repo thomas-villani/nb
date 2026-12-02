@@ -1,4 +1,4 @@
-# v1.0.0 - 2026-12-02
+# v1.0.0 - unreleased (1.0.0rc2, 2026-12-02)
 
 A redesign around one idea: everything is scoped to the project you're in. Notebooks are directories anywhere on disk, each with its own dailies and todos, and most of what went unused is gone. There is no automatic migration: see `nb help migrating` (`nb/docs/migrating.md`). The design is in `docs/design/simplification.md`.
 
@@ -35,6 +35,9 @@ A redesign around one idea: everything is scoped to the project you're in. Noteb
 - `nb list`, `nb last` and `nb history` refresh the index first
 - `nb list --details` shows todo counts and dates on Windows and for notebooks outside the notes root
 - A failed re-index after editing a note no longer ends in a traceback
+- `nb inbox list` covers every configured collection; it always asked for `nb-inbox` (rc2)
+- `nb inbox clear` marks what's pending as handled in nb, in every configured collection, and no longer archives anything in Raindrop (rc2)
+- `nb inbox list` and `pull` look past bookmarks already handled to find pending ones (rc2)
 
 ## Dependencies
 
