@@ -92,7 +92,7 @@ def transcribe_cmd(
         recording_id = recording_name  # already dated
     else:
         recording_id = f"{recorded_at:%Y-%m-%d}_{recording_name}"
-    recording_id = _unused_id(recording_id, target)
+    recording_id = _confirm_new_id(recording_id, target)
 
     console.print(f"[bold]Transcribing:[/bold] {audio_file.name}")
     console.print(f"[dim]Transcript: {target.label}[/dim]")
@@ -147,6 +147,28 @@ def transcribe_cmd(
     console.print(f"  Duration: {_format_duration(result.duration)}")
     console.print(f"  Speakers: {len(result.speaker_ids)}")
     console.print(f"  Utterances: {len(result.utterances)}")
+
+
+def _confirm_new_id(recording_id: str, target) -> str:
+    """RECORDING_ID, or the next free one after warning that the note already exists.
+    Asked before the upload; without a terminal it goes ahead."""
+    new_id = _unused_id(recording_id, target)
+    if new_id == recording_id:
+        return recording_id
+
+    from rich.prompt import Confirm
+
+    from nb.cli.record import _can_prompt
+
+    console.print(
+        f"[yellow]Already transcribed:[/yellow] {recording_id}.md is in {target.label}"
+    )
+    if _can_prompt() and not Confirm.ask(
+        f"Transcribe again as {new_id}.md?", default=False
+    ):
+        console.print("[dim]Cancelled.[/dim]")
+        raise SystemExit(1)
+    return new_id
 
 
 def _unused_id(recording_id: str, target) -> str:

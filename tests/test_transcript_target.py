@@ -125,6 +125,23 @@ class TestTranscribe:
         names = sorted(p.name for p in repo.glob("*standup*.md"))
         assert len(names) == 2 and any(n.endswith("standup-2.md") for n in names)
 
+    def test_second_run_asks_before_uploading(
+        self, cli_runner: CliRunner, repo, tmp_path, monkeypatch, fake_deepgram
+    ):
+        audio = tmp_path / "standup.m4a"
+        audio.write_bytes(b"fake")
+        args = ["transcribe", str(audio), "-n", "repo", "--no-summarize"]
+        assert cli_runner.invoke(cli, args).exit_code == 0
+
+        monkeypatch.setattr(record, "_can_prompt", lambda: True)
+        r = cli_runner.invoke(cli, args, input="n\n")
+        assert r.exit_code == 1 and "Already transcribed" in r.output
+        assert len(fake_deepgram) == 1
+
+        r = cli_runner.invoke(cli, args, input="y\n")
+        assert r.exit_code == 0, r.output
+        assert len(list(repo.glob("*standup*.md"))) == 2
+
     def test_summarize_adds_meeting_notes(
         self, cli_runner: CliRunner, repo, tmp_path, monkeypatch, fake_deepgram
     ):

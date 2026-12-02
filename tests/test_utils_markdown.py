@@ -119,6 +119,13 @@ Body text here.
         assert meta == {}
         assert "# Just a heading" in body
 
+    def test_invalid_yaml_is_not_fatal(self, tmp_path: Path):
+        note = tmp_path / "test.md"
+        text = '---\nsources: Gmail "FW: Mega" chain; a: b\n---\n\n# Title\n'
+        note.write_text(text, encoding="utf-8")
+
+        assert parse_note_file(note) == ({}, text)
+
     def test_empty_frontmatter(self, tmp_path: Path):
         note = tmp_path / "test.md"
         note.write_text("---\n---\n\nBody only.", encoding="utf-8")

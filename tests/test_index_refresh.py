@@ -8,6 +8,7 @@ from click.testing import CliRunner
 
 from nb.cli import cli
 from nb.config import Config, NotebookConfig
+from nb.index.db import get_db
 from nb.index.scanner import _native_files, index_all_notes, needs_reindex
 
 
@@ -89,3 +90,40 @@ def test_search_sees_edits_made_outside_nb(
     result = cli_runner.invoke(cli, ["search", "quokkasaurus"])
     assert result.exit_code == 0, result.output
     assert "Found 1 results" in result.output
+
+
+def test_list_last_and_history_fill_an_empty_index(
+    cli_runner: CliRunner, mock_cli_config: Config, tmp_path, monkeypatch
+):
+    """After a schema bump the cache is empty; listing must not show an empty notebook."""
+    monkeypatch.chdir(tmp_path)  # outside every notebook
+    root = mock_cli_config.notes_root
+    for name in ("daily/2025-11-27.md", "work/plan.md"):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# X\n", encoding="utf-8")
+
+    for args in (["list", "daily"], ["list"], ["list", "--all"], ["history", "--all"]):
+        get_db().execute("DELETE FROM notes")
+        get_db().commit()
+        result = cli_runner.invoke(cli, args)
+        assert result.exit_code == 0, result.output
+        assert "2025-11-27" in result.output, (args, result.output)
+
+    get_db().execute("DELETE FROM notes")
+    get_db().commit()
+    assert cli_runner.invoke(cli, ["-s", "last", "--all"]).exit_code == 0
+
+
+def test_invalid_frontmatter_is_indexed(
+    cli_runner: CliRunner, mock_cli_config: Config, tmp_path
+):
+    """nb add --copy crashed on it, and index runs skipped the file."""
+    src = tmp_path / "bad.md"
+    src.write_text(
+        "---\nsources: a: b\n---\n\n# Zebra\n\n- [ ] Call Sam\n", encoding="utf-8"
+    )
+    result = cli_runner.invoke(cli, ["add", str(src), "-n", "work", "--copy"])
+    assert result.exit_code == 0, result.output
+    row = get_db().fetchone("SELECT title FROM notes WHERE path = ?", ("work/bad.md",))
+    assert row["title"] == "Zebra"

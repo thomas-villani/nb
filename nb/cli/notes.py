@@ -260,11 +260,9 @@ def _last_modified(notebook: str | None) -> Path:
     """The last modified note in NOTEBOOK (None = all), after an incremental reindex
     of that notebook so notes edited outside nb count. Exits if there is none."""
     from nb.core.notes import get_last_modified_note
+    from nb.index.scanner import index_all_notes
 
-    if notebook:
-        from nb.index.scanner import index_all_notes
-
-        index_all_notes(notebook=notebook)
+    index_all_notes(notebook=notebook)
     path = get_last_modified_note(notebook=notebook)
     if not path:
         where = f" in {notebook}" if notebook else ""
@@ -353,10 +351,9 @@ def history_cmd(
         header = "Recently Viewed Notes"
     else:
         # Default: recently modified notes, after refreshing the scope (like `nb last`)
-        if notebook:
-            from nb.index.scanner import index_all_notes
+        from nb.index.scanner import index_all_notes
 
-            index_all_notes(notebook=notebook)
+        index_all_notes(notebook=notebook)
         views = get_recently_modified_notes(limit=limit + offset, notebook=notebook)
         if not views:
             console.print("[dim]No notes found.[/dim]")
@@ -1010,6 +1007,12 @@ def list_notes_cmd(
     """
     # Resolve notebook: positional argument takes precedence over option
     notebook = notebook or notebook_opt
+
+    # Pick up edits made outside nb, and fill an index that was just rebuilt
+    from nb.index.scanner import index_all_notes
+
+    index_all_notes(notebook=notebook)
+
     from nb.core.notes import (
         NoteDetails,
         get_all_notes,

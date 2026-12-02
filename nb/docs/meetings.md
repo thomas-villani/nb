@@ -74,4 +74,5 @@ nb transcribe ~/Downloads/client-call.mp4 -n work/clients
 nb transcribe meeting.wav --speakers "0:Me,1:Client" --no-summarize
 ```
 
-It never overwrites a note (it adds `-2`, `-3`).
+If the note already exists, it asks before transcribing again, and writes a second note (`-2`, `-3`)
+rather than overwriting the first.

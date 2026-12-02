@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import frontmatter
-import yaml.scanner
+import yaml
 
 from nb.config import get_config
 from nb.utils.dates import parse_date_from_filename
 from nb.utils.patterns import HEX_COLOR_PATTERN
+
+_logger = logging.getLogger(__name__)
 
 # Pattern for wiki-style links: [[path|title]] or [[path]]
 WIKI_LINK_PATTERN = re.compile(r"\[\[([^|\]]+)(?:\|([^\]]+))?\]\]")
@@ -44,14 +47,15 @@ def parse_note_file(path: Path) -> tuple[dict[str, Any], str]:
     """Parse a markdown file with YAML frontmatter.
 
     Returns a tuple of (frontmatter_dict, body_content).
-    If no frontmatter exists, returns empty dict and full content.
+    If no frontmatter exists, or it isn't valid YAML, returns empty dict and full content:
+    a typo in one file must not keep it out of the index.
     """
+    text = path.read_text(encoding="utf-8")
     try:
-        with path.open(encoding="utf-8") as f:
-            post = frontmatter.load(f)
-    except yaml.scanner.ScannerError as e:
-        print(f"Error parsing yaml in {path}: {e!r}")
-        raise e
+        post = frontmatter.loads(text)
+    except yaml.YAMLError as e:
+        _logger.debug("Invalid frontmatter in %s: %s", path, e)
+        return {}, text
 
     return dict(post.metadata), post.content
 
