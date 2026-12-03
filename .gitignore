@@ -19,3 +19,8 @@ etc/
 
 # playwright-cli scratch artifacts
 .playwright-cli/
+
+
+# test files and notes
+test-checklist.md
+test-notes*.md
