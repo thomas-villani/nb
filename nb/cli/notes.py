@@ -104,13 +104,11 @@ def _open_daily(
         return
     nb_name = resolve_cli_context(notebook).notebook
     path = ensure_daily_note(dt, nb_name)
-    carried = carry_over_todos(dt, nb_name)
-    show = ctx.obj and ctx.obj.get("show")
-    if show:
+    if ctx.obj and ctx.obj.get("show"):
         print_note(path)
-        _print_carry_over(carried)
+        _print_carry_over(carry_over_todos(dt, nb_name))
     else:
-        _print_carry_over(carried)
+        # No carry-over list here: the editor would cover it before it could be read.
         open_or_show_note(path, show=False)
 
 
@@ -130,15 +128,15 @@ def today(ctx: click.Context, notebook: str | None, all_notebooks: bool) -> None
     """Open today's daily note.
 
     Dailies are per notebook (<notebook>/daily/YYYY-MM-DD.md): the one for the
-    notebook you're in, else the default notebook. Open todos from earlier dailies
-    (any date, until they are done) are listed alongside.
+    notebook you're in, else the default notebook. Printed with -s, it is followed
+    by the open todos from earlier dailies (any date, until they are done).
 
     \b
     Examples:
       nb today           # Today's daily in the current notebook
       nb today -n work   # Today's daily in 'work'
       nb today --all     # Every notebook's daily for today
-      nb -s today        # Print instead of opening the editor
+      nb -s today        # Print it, with open todos from earlier days
     """
     from nb.cli.utils import pull_from_phone_quietly
 

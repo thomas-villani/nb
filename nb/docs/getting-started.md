@@ -58,7 +58,7 @@ Outside it, the same commands use the default notebook.
 ## A day
 
 ```bash
-nb today            # the day's note; open todos from earlier days are listed with it
+nb today            # the day's note (nb -s today prints it, with todos open from earlier days)
 nb todo             # what's open here
 nb todo done 3fa2   # finish one (an id prefix is enough)
 nb todo triage      # sort the general list into notebooks

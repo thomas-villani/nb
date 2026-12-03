@@ -70,8 +70,9 @@ from fresh databases, so they won't catch a table missing from an existing index
   `daily_path` / `ensure_daily` / `append_daily` (or the `nb.core.notes` wrappers
   `get_daily_note_path` / `ensure_daily_note` / `append_to_daily_note`); don't build the
   path by hand. `carry_over_todos` is the read-time "open from earlier days" view that
-  `nb today` prints: every earlier daily of the notebook, no cutoff, so nothing unfinished gets
-  lost. It parses those dailies directly (skipping files with no open checkbox) and copies nothing.
+  `nb -s today` prints (not when the editor opens: it would cover the list): every earlier daily
+  of the notebook, no cutoff, so nothing unfinished gets lost. It parses those dailies directly
+  (skipping files with no open checkbox) and copies nothing.
 - **Search**: lexical only. `notes_fts` is an external-content FTS5 table over
   `notes(title, content)` kept in sync by triggers (see `CACHE_SCHEMA`), so anything written to
   `notes` is searchable. BM25 ranking, title weighted 5x. The triggers rely on
@@ -275,7 +276,7 @@ nb add <path>... [-n nb/section] [-s section] [--copy] [--alias] [--no-recursive
 nb remove <name|path>              # drop a reference member (never deletes the file)
 nb notebooks                       # registry: path, member count, default, current (*)
 nb log --plain "text"              # append text without a timestamp (the old `nb add TEXT`)
-nb today [-n nb] [--all]           # the context notebook's daily (+ open todos from earlier dailies)
+nb today [-n nb] [--all]           # the context notebook's daily (-s: + open todos from earlier dailies)
 nb week [-1] [-n nb] [--all]       # this (or an earlier) week's dailies, oldest first
 ```
 
@@ -286,11 +287,14 @@ a no-op; in a directory with an unregistered `.nb.toml` it re-registers it.
 
 There is no `todo_exclude` (old config keys are ignored): what `nb todo` shows follows the
 context. `plan_groups` gives **General** (the general list, `notes_root/todo.md`, source type
-`inbox`) first, always; then the current section, with the notebook's other sections collapsed
+`inbox`) first; then the current section, with the notebook's other sections collapsed
 to counts (`-e` expands); at a notebook's root, the whole notebook. Outside any notebook it shows
 the default notebook plus per-notebook counts; `--all` gives each notebook a group. A todo's
 section is its first directory below the notebook (`todo_section`), and `daily/` is not a
 section. `--note`, several `-n`, `-S` and `-xs` give the old flat listing (`_list_todos`).
+The CLI (`_list_scoped`'s `general`) drops the General group for an explicit `-n` and shows
+it alone for `-g`; `plan_groups` itself always returns it (the MCP `list_todos` keeps it).
+`-F` / `--files` prints either listing by source file instead of due-date buckets.
 
 `nb todo add` (`add_target`): `-g` -> General; `--today` -> the context's daily; inside a
 notebook (cwd or `-n nb/section`) -> that directory's todo file (`todo_file_for`: an existing
@@ -298,7 +302,8 @@ notebook (cwd or `-n nb/section`) -> that directory's todo file (`todo_file_for`
 notebook, adds go to today's daily.
 
 `nb todo triage` (`nb/cli/todos/triage.py`) walks General one item at a time (move / in progress / done /
-delete / skip); it re-reads the list after every action. The TUI (`nb/tui/todos.py`) pins
+delete / skip), or with `-n notebook[/section]` that scope's open todos; it re-reads the list
+after every action. The TUI (`nb/tui/todos.py`) pins
 General in its Notebooks panel, groups rows by scope, and `m` moves a todo. Moving goes through
 `move_todo` / `move_todos_batch`, which also drop the old index rows.
 

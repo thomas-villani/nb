@@ -1,4 +1,4 @@
-# v1.0.0 - unreleased (1.0.0rc2, 2026-12-02)
+# v1.0.0 - unreleased (1.0.0rc3, 2026-12-03)
 
 A redesign around one idea: everything is scoped to the project you're in. Notebooks are directories anywhere on disk, each with its own dailies and todos, and most of what went unused is gone. There is no automatic migration: see `nb help migrating` (`nb/docs/migrating.md`). The design is in `docs/design/simplification.md`.
 
@@ -18,8 +18,11 @@ A redesign around one idea: everything is scoped to the project you're in. Noteb
 ## New
 
 - `nb init`, `nb add`, `nb remove`: make any folder a notebook and include outside files; PDF, Word, PowerPoint and other documents are converted to text for search
-- `nb today` lists todos still open from earlier dailies; `nb week` and `--all` views
+- `nb -s today` lists todos still open from earlier dailies; `nb week` and `--all` views. Opening the daily in the editor no longer prints that list, which the editor covered at once (rc3)
 - Context-aware `nb todo add`, `nb todo triage` for the general list, and an interactive viewer grouped by scope
+- `nb todo triage -n notebook[/section]` walks a notebook's or section's todos (rc3)
+- `nb todo -g` shows only the general list; `nb todo -F` is a simple view of each file with its todos (rc3)
+- Printed notes show frontmatter as a few gray lines instead of rules and run-together text (rc3)
 - `nb open` matches in stages (name, date, prefix, part of the path, title), with a picker and "did you mean"
 - Transcripts and clips go to the notebook you're in; `nb transcribe` takes video and asks before transcribing a file again
 - A new recording screen: live levels, a no-signal warning, and notes saved as you type
@@ -38,6 +41,7 @@ A redesign around one idea: everything is scoped to the project you're in. Noteb
 - `nb inbox list` covers every configured collection; it always asked for `nb-inbox` (rc2)
 - `nb inbox clear` marks what's pending as handled in nb, in every configured collection, and no longer archives anything in Raindrop (rc2)
 - `d` at the `nb inbox pull` prompt drops a bookmark for good, also without archiving it; `s` skips it for now (rc3)
+- `nb todo -n notebook` shows that notebook alone, without the general list on top (rc3)
 - `nb inbox list` and `pull` look past bookmarks already handled to find pending ones (rc2)
 
 ## Dependencies

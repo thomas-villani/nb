@@ -216,3 +216,44 @@ def test_add_todo_to_daily_note_uses_notebook(mock_config: Config):
     assert todo.source.path == daily.daily_path(WED, "work")
     assert todo.notebook == "work"
     assert "- [ ] call the vendor" in todo.source.path.read_text(encoding="utf-8")
+
+    def test_today_in_the_editor_prints_no_carry_over(
+        self, cli_runner: CliRunner, mock_cli_config: Config, frozen_wed, monkeypatch
+    ):
+        _write(daily.daily_path(date(2025, 11, 24), "work"), "- [ ] ship the report")
+        opened = []
+        monkeypatch.setattr(
+            "nb.core.notes.open_note", lambda path, line=None: opened.append(path)
+        )
+        result = cli_runner.invoke(cli, ["today", "-n", "work"])
+        assert result.exit_code == 0, result.output
+        assert opened == [daily.daily_path(WED, "work")]
+        assert "Open from earlier days" not in result.output
+
+
+def test_print_note_renders_frontmatter_compactly(tmp_path, capsys, monkeypatch):
+    from rich.console import Console
+
+    from nb.cli import utils
+
+    monkeypatch.setattr(utils, "console", Console(width=60, highlight=False))
+    note = tmp_path / "n.md"
+    fields = "".join(f"k{i}: v{i}\n" for i in range(8))
+    note.write_text(
+        f"---\ntags: [a, b]\nsummary: {'long ' * 40}\n{fields}---\n\n# Title\n\nBody\n",
+        encoding="utf-8",
+    )
+    utils.print_note(note)
+    out = capsys.readouterr().out
+    assert "tags: a, b" in out
+    assert "… 4 more: k4, k5, k6, k7" in out
+    assert "───────" not in out.split("n.md ───", 1)[1]  # no rules from the fences
+    summary = [line for line in out.splitlines() if "summary:" in line]
+    assert len(summary) == 1 and summary[0].endswith("…")  # cut, not wrapped
+    assert all(len(line) <= 60 for line in out.splitlines())
+    assert "long long" not in out.split("summary:", 1)[1].split("\n", 1)[1]
+    assert "Title" in out and "Body" in out
+
+    assert utils.split_frontmatter("---\n\nnot yaml: [\n---\ntext")[0] is None
+    assert utils.split_frontmatter("---\njust a rule\n---\n")[0] is None
+    assert utils.split_frontmatter("# plain\n") == (None, "# plain\n")

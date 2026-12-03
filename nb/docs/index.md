@@ -13,7 +13,7 @@ moves between panels, `?` lists the keys). `nb help todos` opens a single page, 
 - [Getting started](getting-started.md): install, your first notebook, your first day
 - [Notebooks](notebooks.md): what a notebook is, sections, adding files, which notebook a
   command uses
-- [Dailies](dailies.md): `nb today`, `nb log`, `nb week`, and the todos carried over from
+- [Dailies](dailies.md): `nb today`, `nb log`, `nb week`, and the todos still open from
   earlier days
 - [Todos](todos.md): the syntax, what `nb todo` shows where, adding, moving, triage
 - [Notes](notes.md): creating, opening, finding and moving notes

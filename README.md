@@ -5,7 +5,7 @@ Plain-text notes and todos from the terminal, scoped to the project you're in.
 - **Notebooks live anywhere.** `nb init` in a code repo or any folder makes it a notebook; its
   markdown files are the notes. Run `nb` from inside it and every command applies there.
 - **Every notebook has its own dailies.** `nb today` opens the day's note for the notebook
-  you're in, and lists the todos still open from earlier days.
+  you're in; `nb -s today` prints it with the todos still open from earlier days.
 - **Todos follow you.** `nb todo` shows the general list plus the current project's todos, not
   everything at once. `nb todo add` files a todo where you are.
 - **Meetings, phone, browser.** Record and transcribe meetings with speaker labels and an AI
@@ -66,12 +66,12 @@ nb notebooks forget vizier        # unregister (files stay)
 ## A day with nb
 
 ```bash
-nb today                          # today's daily here, plus open todos from earlier days
+nb today                          # today's daily here (-s: print it, with todos open from earlier days)
 nb log "Fixed the flaky upload test"   # append a timestamped line to it
 nb todo                           # what's open: General, then this project
 nb ta "Review Sam's PR @due(friday) #review"   # add a todo here (ta = todo add)
 nb todo done a3f2c1               # by the id shown in the list (a prefix is enough)
-nb todo triage                    # file the general list one item at a time
+nb todo triage                    # file the general list one item at a time (-n: a notebook's)
 nb week                           # this week's dailies, oldest first (-1: last week)
 ```
 
@@ -102,11 +102,13 @@ Any checkbox in any note is a todo:
 | at a notebook's root | General, then the whole notebook |
 | outside any notebook | General, the default notebook, then counts per notebook |
 | `--all` | General, then every notebook |
+| `-n work[/section]` | only that notebook or section |
+| `-g` | only General |
 
 Each group is split by due date: overdue, in progress, today, tomorrow, this week, next week,
 later, no date.
 Filters work within the scope: `-t tag`, `-xt tag`, `-p 1`, `--today`, `-f` (focus), `-c`
-(completed too). `nb todo -i` opens the interactive viewer, and `nb todo -k` a kanban board.
+(completed too). `-F` is a simple view: each file with its todos. `nb todo -i` opens the interactive viewer, and `nb todo -k` a kanban board.
 
 **Where `nb todo add` puts things**: inside a notebook, that notebook's (or section's) `todo.md`;
 outside any notebook, the general list (`notes_root/todo.md`). `-g` forces the general list,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import click
 
@@ -128,6 +129,20 @@ def register_todo_commands(cli: click.Group) -> None:
     is_flag=True,
     help="Expand the other sections of the notebook (collapsed to counts by default)",
 )
+@click.option(
+    "--general",
+    "-g",
+    "general_only",
+    is_flag=True,
+    help="Only the general list (notes_root/todo.md)",
+)
+@click.option(
+    "--files",
+    "-F",
+    "by_file",
+    is_flag=True,
+    help="Simple view: each source file with its todos, no due-date groups or columns",
+)
 @click.option("--include-completed", "-c", is_flag=True, help="Include completed todos")
 @click.option("-i", "--interactive", is_flag=True, help="Open interactive todo viewer")
 @click.option("--limit", "-l", type=int, help="Limit the number of todos displayed")
@@ -183,6 +198,8 @@ def todo(
     sort_by: str | None,
     show_all: bool,
     expand: bool,
+    general_only: bool,
+    by_file: bool,
     include_completed: bool,
     interactive: bool,
     limit: int | None,
@@ -198,12 +215,13 @@ def todo(
     (OVERDUE, IN PROGRESS, DUE TODAY, ... NO DUE DATE):
 
     \b
-      General         the general list (notes_root/todo.md), always first
+      General         the general list (notes_root/todo.md), first
       <notebook>      the current directory's notebook, or its section; the
                       notebook's other sections are collapsed to counts (-e)
 
     Outside any notebook it shows the default notebook and counts for the rest.
-    -n picks the notebook (or notebook/section); --all shows every notebook.
+    -n picks the notebook (or notebook/section) and shows only that, without
+    General; -g shows only General; --all shows every notebook.
     Filters (-t, -p, --today, ...) apply within the scope.
 
     \b
@@ -213,6 +231,8 @@ def todo(
       nb todo --all           Every notebook
       nb todo -n work         The 'work' notebook
       nb todo -n work/clients A section of it
+      nb todo -g              Only the general list
+      nb todo -F              Simple view: todos listed under their files
       nb todo -f              Focus mode (hide later/no-date sections)
       nb todo -t work         Only todos tagged #work
       nb todo -xt waiting     Exclude todos tagged #waiting
@@ -233,6 +253,12 @@ def todo(
         return
 
     config = get_config()
+
+    if general_only and (notebook or note or section or show_all):
+        raise click.UsageError(
+            "-g shows only the general list; it can't be combined with "
+            "-n, --note, -S or --all."
+        )
 
     from nb.cli.utils import pull_from_phone_quietly
 
@@ -300,7 +326,11 @@ def todo(
         from nb.tui.todos import run_interactive_todos
 
         start: list[str] | None = None
-        if notebook:
+        if general_only:
+            from nb.tui.todos import GENERAL
+
+            start = [GENERAL]
+        elif notebook:
             from nb.cli.utils import resolve_cli_context
 
             start = [resolve_cli_context(notebook[0]).notebook]
@@ -338,16 +368,20 @@ def todo(
 
     # Explicit note, section or multi-notebook filters give a flat listing; otherwise
     # the listing is scoped (General + the context notebook's groups).
-    flat = bool(note) or len(notebook) > 1 or bool(section) or bool(exclude_section)
+    # -g is scoped too (to General alone), whatever a saved view asked for.
+    flat = not general_only and (
+        bool(note) or len(notebook) > 1 or bool(section) or bool(exclude_section)
+    )
 
-    if not flat and not kanban:
+    if not flat and (general_only or not kanban):
         from nb.cli.utils import resolve_cli_context
 
-        everywhere = show_all and not notebook  # -n wins over --all
-        nb_ctx = (
-            None
-            if everywhere
-            else resolve_cli_context(notebook[0] if notebook else None)
+        named = notebook[0] if notebook and not general_only else None
+        everywhere = show_all and not named  # -n wins over --all
+        nb_ctx = None if everywhere or general_only else resolve_cli_context(named)
+        # An explicit -n asks for that notebook, so General stays out of it.
+        general_mode: Literal["first", "hide", "only"] = (
+            "only" if general_only else "hide" if named else "first"
         )
         _list_scoped(
             tf,
@@ -358,6 +392,8 @@ def todo(
             offset=offset,
             wide=wide,
             copy=copy_to_clip,
+            by_file=by_file,
+            general=general_mode,
         )
         return
 
@@ -432,7 +468,9 @@ def todo(
     tf.sections = effective_heading_sections or None
     tf.path_sections = all_section_args or None
     tf.exclude_path_sections = list(exclude_section) if exclude_section else None
-    _list_todos(tf, limit=limit, offset=offset, wide=wide, copy=copy_to_clip)
+    _list_todos(
+        tf, limit=limit, offset=offset, wide=wide, copy=copy_to_clip, by_file=by_file
+    )
 
 
 # =============================================================================
@@ -778,22 +816,42 @@ def _add_to_target(
 
 
 @todo.command("triage")
-def todo_triage() -> None:
-    """Walk the general list one item at a time and file it.
+@click.option(
+    "--notebook",
+    "-n",
+    help="Triage this notebook's (or notebook/section's) todos instead of the general list",
+    shell_complete=complete_notebook,
+)
+def todo_triage(notebook: str | None) -> None:
+    """Walk a todo list one item at a time and file it.
 
     \b
-    For each open todo in the general list (notes_root/todo.md):
+    For each open todo in the general list (notes_root/todo.md), or with -n in
+    that notebook (or notebook/section), file by file:
       m  move it to a notebook or notebook/section (its todo.md)
+      p  mark it in progress
       d  mark it done
       x  delete it
       s  skip it for now
       q  stop
 
     Inside a notebook, the move destination defaults to it.
+
+    \b
+    Examples:
+      nb todo triage                  The general list
+      nb todo triage -n work          Every open todo in 'work'
+      nb todo triage -n work/clients  Only that section
     """
     from .triage import run_triage
 
-    run_triage()
+    if notebook:
+        from nb.cli.utils import resolve_cli_context
+
+        ctx = resolve_cli_context(notebook)
+        run_triage(ctx.notebook, ctx.section)
+    else:
+        run_triage()
 
 
 @todo.command("done")

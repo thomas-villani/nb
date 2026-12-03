@@ -1488,14 +1488,14 @@ Usage: nb today [OPTIONS]
   Open today's daily note.
 
   Dailies are per notebook (<notebook>/daily/YYYY-MM-DD.md): the one for the notebook
-  you're in, else the default notebook. Open todos from earlier dailies (any date, until
-  they are done) are listed alongside.
+  you're in, else the default notebook. Printed with -s, it is followed by the open
+  todos from earlier dailies (any date, until they are done).
 
   Examples:
     nb today           # Today's daily in the current notebook
     nb today -n work   # Today's daily in 'work'
     nb today --all     # Every notebook's daily for today
-    nb -s today        # Print instead of opening the editor
+    nb -s today        # Print it, with open todos from earlier days
 
 Options:
   -n, --notebook TEXT  Notebook (default: the current directory's, else the default
@@ -1514,13 +1514,14 @@ Usage: nb todo [OPTIONS] COMMAND [ARGS]...
   'nb todo' lists open todos for where you are, each group split by due date (OVERDUE,
   IN PROGRESS, DUE TODAY, ... NO DUE DATE):
 
-    General         the general list (notes_root/todo.md), always first
+    General         the general list (notes_root/todo.md), first
     <notebook>      the current directory's notebook, or its section; the
                     notebook's other sections are collapsed to counts (-e)
 
   Outside any notebook it shows the default notebook and counts for the rest. -n picks
-  the notebook (or notebook/section); --all shows every notebook. Filters (-t, -p,
-  --today, ...) apply within the scope.
+  the notebook (or notebook/section) and shows only that, without General; -g shows only
+  General; --all shows every notebook. Filters (-t, -p, --today, ...) apply within the
+  scope.
 
   Examples:
     nb todo                 Todos for the current directory's notebook
@@ -1528,6 +1529,8 @@ Usage: nb todo [OPTIONS] COMMAND [ARGS]...
     nb todo --all           Every notebook
     nb todo -n work         The 'work' notebook
     nb todo -n work/clients A section of it
+    nb todo -g              Only the general list
+    nb todo -F              Simple view: todos listed under their files
     nb todo -f              Focus mode (hide later/no-date sections)
     nb todo -t work         Only todos tagged #work
     nb todo -xt waiting     Exclude todos tagged #waiting
@@ -1570,6 +1573,9 @@ Options:
   -a, --all                       Every notebook, each in its own group
   -e, --expand                    Expand the other sections of the notebook (collapsed
                                   to counts by default)
+  -g, --general                   Only the general list (notes_root/todo.md)
+  -F, --files                     Simple view: each source file with its todos, no due-
+                                  date groups or columns
   -c, --include-completed         Include completed todos
   -i, --interactive               Open interactive todo viewer
   -l, --limit INTEGER             Limit the number of todos displayed
@@ -1591,7 +1597,7 @@ Commands:
   pause   Pause an in-progress todo (return to pending).
   show    Show detailed information about a todo.
   start   Mark a todo as in-progress.
-  triage  Walk the general list one item at a time and file it.
+  triage  Walk a todo list one item at a time and file it.
   undone  Mark a todo as incomplete (reopen it).
 ```
 
@@ -1827,10 +1833,12 @@ Options:
 ```text
 Usage: nb todo triage [OPTIONS]
 
-  Walk the general list one item at a time and file it.
+  Walk a todo list one item at a time and file it.
 
-  For each open todo in the general list (notes_root/todo.md):
+  For each open todo in the general list (notes_root/todo.md), or with -n in
+  that notebook (or notebook/section), file by file:
     m  move it to a notebook or notebook/section (its todo.md)
+    p  mark it in progress
     d  mark it done
     x  delete it
     s  skip it for now
@@ -1838,8 +1846,15 @@ Usage: nb todo triage [OPTIONS]
 
   Inside a notebook, the move destination defaults to it.
 
+  Examples:
+    nb todo triage                  The general list
+    nb todo triage -n work          Every open todo in 'work'
+    nb todo triage -n work/clients  Only that section
+
 Options:
-  --help  Show this message and exit.
+  -n, --notebook TEXT  Triage this notebook's (or notebook/section's) todos instead of
+                       the general list
+  --help               Show this message and exit.
 ```
 
 ## nb todo undone

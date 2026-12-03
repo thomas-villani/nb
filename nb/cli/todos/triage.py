@@ -1,4 +1,8 @@
-"""`nb todo triage`: walk the general list and file, finish or drop each item."""
+"""`nb todo triage`: walk a todo list and file, finish or drop each item.
+
+The list is the general one by default, or a notebook's (optionally one section's)
+open todos with `-n`.
+"""
 
 from __future__ import annotations
 
@@ -35,6 +39,39 @@ def _general_todos() -> list[Todo]:
     index_todos_from_file(inbox)
     todos = query_todos(completed=False, source_path=inbox)
     return sorted(todos, key=lambda t: t.line_number)
+
+
+def _notebook_todos(notebook: str, section: str | None) -> list[Todo]:
+    """Open top-level todos of NOTEBOOK (or just SECTION), file by file in line order.
+
+    Refreshes the notebook's index first: incremental, so it costs a stat per file and
+    picks up what the previous action wrote.
+    """
+    from nb.core.todo_scope import is_general, todo_section
+    from nb.index.scanner import index_all_notes, remove_deleted_notes
+    from nb.index.todos_repo import query_todos
+
+    remove_deleted_notes(notebook=notebook)
+    index_all_notes(notebook=notebook)
+    todos = [
+        t
+        for t in query_todos(completed=False, notebooks=[notebook])
+        if not is_general(t) and (section is None or todo_section(t) == section)
+    ]
+    return sorted(todos, key=lambda t: (str(t.source.path).lower(), t.line_number))
+
+
+def _open_todos(notebook: str | None, section: str | None) -> list[Todo]:
+    if notebook is None:
+        return _general_todos()
+    return _notebook_todos(notebook, section)
+
+
+def _where(t: Todo) -> str:
+    """The todo's file relative to its notebook, with the line: 'clients/todo.md:12'."""
+    owner = get_config().notebook_for_path(t.source.path)
+    name = owner[1].as_posix() if owner is not None else t.source.path.name
+    return f"{name}:{t.line_number}"
 
 
 def _describe(t: Todo) -> str:
@@ -83,6 +120,14 @@ def _ask_destination(default: str | None) -> tuple[str, str | None] | None:
         return resolved, section
 
 
+def _already_in(t: Todo, notebook: str, section: str | None) -> bool:
+    """True when T already sits in the todo file a move to NOTEBOOK/SECTION targets."""
+    from nb.core.todo_scope import todo_file_for
+
+    dest = todo_file_for(notebook, section, create=False)
+    return dest.exists() and dest.resolve() == t.source.path.resolve()
+
+
 def _move(t: Todo, notebook: str, section: str | None) -> Path:
     from nb.core.todo_scope import todo_file_for
     from nb.core.todos import move_todo
@@ -96,7 +141,12 @@ def _done(t: Todo) -> bool:
     from nb.core.todos import toggle_todo_in_file
     from nb.index.todos_repo import update_todo_completion
 
-    line = toggle_todo_in_file(t.source.path, t.line_number, expected_content=t.content)
+    try:
+        line = toggle_todo_in_file(
+            t.source.path, t.line_number, expected_content=t.content
+        )
+    except PermissionError:  # a member added with --no-sync
+        return False
     if line is None:
         return False
     update_todo_completion(t.id, True)
@@ -104,41 +154,66 @@ def _done(t: Todo) -> bool:
 
 
 def _start(t: Todo) -> bool:
-    """Mark T in progress ([^]) where it is; it stays on the general list."""
+    """Mark T in progress ([^]) where it is; it stays on its list."""
     from nb.core.todos import set_todo_status_in_file
     from nb.index.todos_repo import update_todo_status
     from nb.models import TodoStatus
 
-    line = set_todo_status_in_file(
-        t.source.path, t.line_number, TodoStatus.IN_PROGRESS, expected_content=t.content
-    )
+    try:
+        line = set_todo_status_in_file(
+            t.source.path,
+            t.line_number,
+            TodoStatus.IN_PROGRESS,
+            expected_content=t.content,
+        )
+    except PermissionError:  # a member added with --no-sync
+        return False
     if line is None:
         return False
     update_todo_status(t.id, TodoStatus.IN_PROGRESS)
     return True
 
 
-def run_triage() -> None:
-    """The interactive loop. Each action re-reads the list, so line numbers stay true."""
+def run_triage(notebook: str | None = None, section: str | None = None) -> None:
+    """The interactive loop over the general list, or over NOTEBOOK[/SECTION].
+
+    Each action re-reads the list, so line numbers stay true.
+    """
     from nb.core.context import resolve_context
+
+    general = notebook is None
+    label = (
+        "General"
+        if notebook is None
+        else f"{notebook}/{section}" if section else notebook
+    )
 
     here = resolve_context()
     default_dest = here.label if here is not None and here.from_location else None
+    if default_dest == label:
+        default_dest = None  # moving a list's items into itself is no default
 
-    if not _general_todos():
-        console.print("[dim]The general list is empty. Nothing to triage.[/dim]")
+    if not _open_todos(notebook, section):
+        if general:
+            console.print("[dim]The general list is empty. Nothing to triage.[/dim]")
+        else:
+            console.print(f"[dim]Nothing open in {label}. Nothing to triage.[/dim]")
         return
 
     skipped: set[str] = set()
     started: set[str] = set()  # marked in progress this round: still here, but handled
     handled = 0
     while True:
-        pending = [t for t in _general_todos() if t.id not in skipped | started]
+        pending = [
+            t for t in _open_todos(notebook, section) if t.id not in skipped | started
+        ]
         if not pending:
             break
         t = pending[0]
-        console.print(f"\n[cyan]General[/cyan] [dim]({len(pending)} left)[/dim]")
+        console.print(f"\n[cyan]{label}[/cyan] [dim]({len(pending)} left)[/dim]")
         console.print(f"  {_describe(t)}")
+        if not general:
+            console.print(f"  [dim]{escape(_where(t))}[/dim]")
         choice = Prompt.ask(
             escape("  [m]ove  [p] in progress  [d]one  [x] delete  [s]kip  [q]uit"),
             choices=list(ACTIONS),
@@ -155,16 +230,25 @@ def run_triage() -> None:
             dest = _ask_destination(default_dest)
             if dest is None:
                 continue
-            path = _move(t, *dest)
-            label = f"{dest[0]}/{dest[1]}" if dest[1] else dest[0]
-            console.print(f"  [green]Moved to {label}[/green] [dim]({path.name})[/dim]")
+            dest_label = f"{dest[0]}/{dest[1]}" if dest[1] else dest[0]
+            if _already_in(t, *dest):
+                console.print(f"  [dim]Already in {dest_label}'s todo file.[/dim]")
+                continue
+            try:
+                path = _move(t, *dest)
+            except (PermissionError, ValueError) as e:
+                console.print(f"  [red]{escape(str(e))}; skipping.[/red]")
+                skipped.add(t.id)
+                continue
+            console.print(
+                f"  [green]Moved to {dest_label}[/green] [dim]({path.name})[/dim]"
+            )
         elif action == "progress":
             if t.in_progress:
                 console.print("  [dim]Already in progress[/dim]")
             elif _start(t):
-                console.print(
-                    "  [yellow]In progress[/yellow] [dim](stays on General)[/dim]"
-                )
+                stays = "stays on General" if general else "stays where it is"
+                console.print(f"  [yellow]In progress[/yellow] [dim]({stays})[/dim]")
             else:
                 console.print("  [red]Could not update the file; skipping.[/red]")
                 skipped.add(t.id)
@@ -180,7 +264,10 @@ def run_triage() -> None:
         elif action == "delete":
             from . import _delete_todo_with_children
 
-            _delete_todo_with_children(t, force=True)
+            if not _delete_todo_with_children(t, force=True):
+                console.print("  [red]Could not update the file; skipping.[/red]")
+                skipped.add(t.id)
+                continue
             console.print("  [green]Deleted[/green]")
         handled += 1
 

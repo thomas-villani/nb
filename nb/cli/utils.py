@@ -267,6 +267,62 @@ class MultiStageProgress:
                 self._progress.update(self._current_task, completed=total)
 
 
+FRONTMATTER_MAX_LINES = 6  # fields shown by print_note before "… N more"
+
+
+def split_frontmatter(text: str) -> tuple[dict | None, str]:
+    """(frontmatter fields, body) of a note's text; (None, text) when it has none.
+
+    Only a leading `---` block that parses as a YAML mapping counts, so a note that
+    merely opens with a horizontal rule is left alone.
+    """
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, text
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            import yaml
+
+            try:
+                meta = yaml.safe_load("\n".join(lines[1:i]))
+            except yaml.YAMLError:
+                return None, text
+            if not isinstance(meta, dict):
+                return None, text
+            return meta, "\n".join(lines[i + 1 :]).lstrip("\n")
+    return None, text
+
+
+def _frontmatter_value(value: object) -> str:
+    if isinstance(value, (list, tuple)):
+        return ", ".join(_frontmatter_value(v) for v in value)
+    if isinstance(value, dict):
+        return ", ".join(f"{k}: {_frontmatter_value(v)}" for k, v in value.items())
+    return " ".join(str(value).split())  # one line, however long the field is
+
+
+def print_frontmatter(meta: dict) -> None:
+    """Frontmatter as a few gray lines under a tag icon: one field per line, each cut
+    to the terminal width, and at most FRONTMATTER_MAX_LINES of them."""
+    from rich.text import Text
+
+    fields = [(str(k), _frontmatter_value(v)) for k, v in meta.items()]
+    fields = [(k, v) for k, v in fields if v and v != "None"]
+    if not fields:
+        return
+    shown = fields[:FRONTMATTER_MAX_LINES]
+    rows = [f"{key}: {value}" for key, value in shown]
+    if len(fields) > len(shown):
+        rest = ", ".join(key for key, _ in fields[len(shown) :])
+        rows.append(f"… {len(fields) - len(shown)} more: {rest}")
+    for i, row in enumerate(rows):
+        lead = "🏷 " if i == 0 else "   "
+        console.print(
+            Text(lead + row, style="bright_black"), no_wrap=True, overflow="ellipsis"
+        )
+    console.print()
+
+
 def print_note(path: Path) -> None:
     """Print a note's content to console with markdown formatting."""
     from rich.markdown import Markdown
@@ -280,9 +336,13 @@ def print_note(path: Path) -> None:
     # Print header with path info
     console.print(f"[dim]─── {path.name} ───[/dim]\n")
 
-    # Render markdown
-    md = Markdown(content)
-    console.print(md)
+    # Frontmatter gets its own compact rendering: as markdown its `---` fences
+    # become horizontal rules and the fields run together into a heading.
+    meta, body = split_frontmatter(content)
+    if meta:
+        print_frontmatter(meta)
+
+    console.print(Markdown(body))
     console.print()
 
 

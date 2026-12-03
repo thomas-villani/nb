@@ -82,3 +82,55 @@ def test_triage_marks_in_progress(
     assert "finish me" in result.output  # went on to the next item
     text = general.read_text(encoding="utf-8")
     assert "- [^] file me" in text and "- [ ] finish me" in text
+
+
+@pytest.fixture
+def repo_todos(general: Path, tmp_path) -> Path:
+    repo = tmp_path / "repo"
+    (repo / "todo.md").write_text("# Todo\n\n- [ ] root one\n", encoding="utf-8")
+    (repo / "clients" / "todo.md").write_text(
+        "# Todo\n\n- [ ] client one\n- [ ] client two\n", encoding="utf-8"
+    )
+    return repo
+
+
+def test_triage_a_notebook(
+    cli_runner: CliRunner, mock_cli_config: Config, general: Path, repo_todos: Path
+):
+    # files in path order: clients/todo.md (done, delete), then todo.md (skip)
+    result = cli_runner.invoke(cli, ["todo", "triage", "-n", "repo"], input="d\nx\ns\n")
+    assert result.exit_code == 0, result.output
+    assert "clients/todo.md:3" in result.output
+    assert "Triaged 2, skipped 1" in result.output
+    clients = (repo_todos / "clients" / "todo.md").read_text(encoding="utf-8")
+    assert "- [x] client one" in clients and "client two" not in clients
+    assert "- [ ] root one" in (repo_todos / "todo.md").read_text(encoding="utf-8")
+    # the general list is not part of a notebook's triage
+    assert "file me" not in result.output
+    assert "- [ ] file me" in general.read_text(encoding="utf-8")
+
+
+def test_triage_a_section_and_move_out(
+    cli_runner: CliRunner, mock_cli_config: Config, general: Path, repo_todos: Path
+):
+    # client one -> move to its own file (refused), then to repo's root; client two -> q
+    result = cli_runner.invoke(
+        cli,
+        ["todo", "triage", "-n", "repo/clients"],
+        input="m\nrepo/clients\nm\nrepo\nq\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert "Already in repo/clients" in result.output
+    assert "root one" not in result.output  # outside the section
+    assert "Triaged 1" in result.output
+    assert "- [ ] client one" in (repo_todos / "todo.md").read_text(encoding="utf-8")
+    clients = (repo_todos / "clients" / "todo.md").read_text(encoding="utf-8")
+    assert "client one" not in clients and "- [ ] client two" in clients
+
+
+def test_triage_empty_notebook(
+    cli_runner: CliRunner, mock_cli_config: Config, general: Path
+):
+    result = cli_runner.invoke(cli, ["todo", "triage", "-n", "repo"])
+    assert result.exit_code == 0, result.output
+    assert "Nothing open in repo" in result.output

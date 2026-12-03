@@ -39,14 +39,19 @@ The list follows where you are:
 | at a notebook's root | General, then the whole notebook |
 | outside any notebook | General, the default notebook, then a count per notebook |
 | `--all` | General, then every notebook |
+| `-n work` / `-n work/clients` | only that notebook or section, without General |
+| `-g` | only General |
 
 **General** is the general list, `~/notes/todo.md`, for things that don't belong to a project
-yet. It always comes first. Within each group, todos are sorted into overdue, in progress, due
+yet. It comes first wherever the list follows your location; naming a notebook with `-n` asks
+for that notebook alone. Within each group, todos are sorted into overdue, in progress, due
 today, tomorrow, this week, next week, later and no date.
 
 ```bash
 nb todo -e               # expand the other sections
-nb todo -n work/clients  # somewhere else
+nb todo -n work/clients  # somewhere else (no General)
+nb todo -g               # only the general list
+nb todo -F               # simple view: each file with its todos, no due groups or columns
 nb todo -t design        # tagged #design (-xt to exclude a tag)
 nb todo -p 1             # high priority only
 nb todo --today          # due today (-W: this week, --overdue)
@@ -102,11 +107,13 @@ Ids come from the todo's text and file, so editing or moving a todo gives it a n
 
 ## Triage
 
-`nb todo triage` walks the general list one item at a time:
+`nb todo triage` walks the general list one item at a time. `nb todo triage -n work` (or
+`-n work/clients`) does the same for a notebook's or section's open todos, file by file:
 
 | Key | |
 |---|---|
 | `m` | move it to a notebook or `notebook/section` (its `todo.md`) |
+| `p` | in progress (it stays where it is) |
 | `d` | done |
 | `x` | delete |
 | `s` | skip for now |

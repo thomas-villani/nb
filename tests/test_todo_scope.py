@@ -197,3 +197,51 @@ class TestCommands:
         assert "repo thing" in result.output
         result = cli_runner.invoke(cli, ["todo", "--all", "-n", "repo"])
         assert "repo thing" in result.output and "Other notebooks" not in result.output
+
+    @pytest.fixture
+    def mixed(self, cli_runner: CliRunner, repo: Path) -> Path:
+        cli_runner.invoke(cli, ["todo", "add", "-g", "renew passport"])
+        cli_runner.invoke(cli, ["todo", "add", "-n", "repo", "root task"])
+        cli_runner.invoke(cli, ["todo", "add", "-n", "repo/clients", "invoice acme"])
+        return repo
+
+    def test_explicit_notebook_leaves_general_out(
+        self, cli_runner: CliRunner, mock_cli_config: Config, mixed: Path, monkeypatch
+    ):
+        result = cli_runner.invoke(cli, ["todo", "-n", "repo"])
+        assert result.exit_code == 0, result.output
+        assert "root task" in result.output and "invoice acme" in result.output
+        assert "General" not in result.output
+        assert "renew passport" not in result.output
+
+        monkeypatch.chdir(mixed)  # by location, General still leads
+        result = cli_runner.invoke(cli, ["todo"])
+        assert "renew passport" in result.output and "root task" in result.output
+
+    def test_general_only(
+        self, cli_runner: CliRunner, mock_cli_config: Config, mixed: Path, monkeypatch
+    ):
+        monkeypatch.chdir(mixed)
+        result = cli_runner.invoke(cli, ["todo", "-g"])
+        assert result.exit_code == 0, result.output
+        assert "General" in result.output and "renew passport" in result.output
+        assert "root task" not in result.output and "repo" not in result.output
+
+        result = cli_runner.invoke(cli, ["todo", "-g", "-n", "repo"])
+        assert result.exit_code == 2
+        assert "can't be combined" in result.output
+
+    def test_files_view(
+        self, cli_runner: CliRunner, mock_cli_config: Config, mixed: Path, monkeypatch
+    ):
+        monkeypatch.chdir(mixed)
+        result = cli_runner.invoke(cli, ["todo", "-F", "-e"])
+        assert result.exit_code == 0, result.output
+        out = result.output
+        assert "NO DUE DATE" not in out
+        assert out.index("clients/todo.md") < out.index("invoice acme")
+        assert out.index("\ntodo.md") < out.index("renew passport")
+        assert "o root task" in out
+
+        result = cli_runner.invoke(cli, ["todo", "-F", "-n", "repo", "-n", "work"])
+        assert "repo/clients/todo.md" in result.output  # flat list: notebook named

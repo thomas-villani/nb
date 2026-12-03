@@ -4,14 +4,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, Literal
+
+from rich.markup import escape
 
 from nb.cli.utils import console, copy_to_clipboard
-from nb.index.todos_repo import get_sorted_todos, query_todos
+from nb.index.todos_repo import get_sorted_todos, get_todo_children, query_todos
 from nb.models import Todo
 from nb.utils.dates import get_week_range
 
-from .formatters import _calculate_column_widths, _print_todo, format_todo_as_checkbox
+from .formatters import (
+    TODO_ID_DISPLAY_LEN,
+    _calculate_column_widths,
+    _print_todo,
+    format_todo_as_checkbox,
+)
 
 BUCKETS = (
     "OVERDUE",
@@ -161,6 +168,49 @@ def _print_buckets(buckets: dict[str, list[Todo]], widths) -> None:
                 _print_todo(t, indent=0, widths=widths)
 
 
+def _file_label(t: Todo, with_notebook: bool = False) -> str:
+    """A todo's source file as the by-file view names it: relative to its notebook
+    (prefixed with the notebook's name when WITH_NOTEBOOK), else the display path."""
+    from nb.cli.utils import get_display_path
+    from nb.config import get_config
+
+    path = t.source.path
+    if t.source.type == "inbox":
+        return path.name
+    owner = get_config().notebook_for_path(path)
+    if owner is not None:
+        nb, rel = owner
+        return f"{nb.name}/{rel.as_posix()}" if with_notebook else rel.as_posix()
+    return get_display_path(path).as_posix()
+
+
+def _print_plain_todo(t: Todo, indent: int = 0) -> None:
+    if t.completed:
+        box, content = "[green]x[/green]", f"[strikethrough]{escape(t.content)}[/]"
+    else:
+        box = "[yellow]^[/yellow]" if t.in_progress else "[dim]o[/dim]"
+        content = escape(t.content)
+    pad = "  " * indent
+    console.print(f"  [dim]{t.id[:TODO_ID_DISPLAY_LEN]}[/dim] {pad}{box} {content}")
+    for child in get_todo_children(t.id):
+        _print_plain_todo(child, indent + 1)
+
+
+def _print_by_file(todos: list[Todo], with_notebook: bool = False) -> None:
+    """The by-file view (--files): each source file, then its todos in file order,
+    with no due-date buckets and no columns."""
+    by_file: dict[Any, list[Todo]] = {}
+    for t in todos:
+        by_file.setdefault(t.source.path, []).append(t)
+    labeled = [
+        (_file_label(items[0], with_notebook), items) for items in by_file.values()
+    ]
+    for label, items in sorted(labeled, key=lambda pair: pair[0].lower()):
+        console.print(f"\n[blue]{escape(label)}[/blue]")
+        for t in sorted(items, key=lambda t: t.line_number):
+            _print_plain_todo(t)
+
+
 def _paginate(
     blocks: list[dict[str, list[Todo]]], limit: int | None, offset: int
 ) -> tuple[list[dict[str, list[Todo]]], str | None]:
@@ -209,6 +259,7 @@ def _list_todos(
     offset: int = 0,
     wide: bool = False,
     copy: bool = False,
+    by_file: bool = False,
 ) -> None:
     """Flat listing: due-date buckets over everything F matches (no scope groups)."""
     todos = fetch_todos(f)
@@ -225,8 +276,13 @@ def _list_todos(
             console.print("[dim]No todos found.[/dim]")
         return
     hide_notebook = f.notebooks is not None and len(f.notebooks) == 1
-    widths = _calculate_column_widths(visible, hide_notebook=hide_notebook, expand=wide)
-    _print_buckets(buckets, widths)
+    if by_file:
+        _print_by_file(visible, with_notebook=not hide_notebook)
+    else:
+        widths = _calculate_column_widths(
+            visible, hide_notebook=hide_notebook, expand=wide
+        )
+        _print_buckets(buckets, widths)
     if copy:
         _copy([(None, buckets)])
 
@@ -240,20 +296,33 @@ def _list_scoped(
     offset: int = 0,
     wide: bool = False,
     copy: bool = False,
+    by_file: bool = False,
+    general: Literal["first", "hide", "only"] = "first",
 ) -> None:
-    """Scoped listing: General, then the context's groups (see nb.core.todo_scope)."""
-    from nb.core.todo_scope import plan_groups
+    """Scoped listing: General, then the context's groups (see nb.core.todo_scope).
 
-    if all_notebooks or ctx is None or ctx.source == "default":
-        todos = fetch_todos(f)  # every notebook: the groups (or the counts) need it
+    GENERAL: "first" puts the general list on top, "hide" leaves it out (an explicit
+    -n asked for that notebook, not for General), "only" shows nothing else (-g).
+    """
+    from nb.core.todo_scope import TodoGroup, plan_groups
+    from nb.core.todos import get_inbox_path
+
+    others: dict[str, int] = {}
+    if general == "only":
+        todos = fetch_todos(f, notebooks=None, source_path=get_inbox_path())
+        groups = [TodoGroup("General", todos, kind="general")]
     else:
-        from nb.core.todos import get_inbox_path
-
-        todos = fetch_todos(f, notebooks=[ctx.notebook]) + fetch_todos(
-            f, notebooks=None, source_path=get_inbox_path()
+        if all_notebooks or ctx is None or ctx.source == "default":
+            todos = fetch_todos(f)  # every notebook: the groups (or counts) need it
+        else:
+            todos = fetch_todos(f, notebooks=[ctx.notebook])
+            if general == "first":
+                todos += fetch_todos(f, notebooks=None, source_path=get_inbox_path())
+        groups, others = plan_groups(
+            todos, ctx, all_notebooks=all_notebooks, expand=expand
         )
-
-    groups, others = plan_groups(todos, ctx, all_notebooks=all_notebooks, expand=expand)
+        if general == "hide":
+            groups = [g for g in groups if g.kind != "general"]
 
     shown = [g for g in groups if not g.collapsed and (g.todos or g.kind != "section")]
     collapsed = [g for g in groups if g.collapsed and g.todos]
@@ -272,7 +341,10 @@ def _list_scoped(
         if n == 0:
             console.print("[dim]   nothing open[/dim]")
             continue
-        _print_buckets(buckets, widths)
+        if by_file:
+            _print_by_file(_flatten(buckets))
+        else:
+            _print_buckets(buckets, widths)
 
     if collapsed:
         parts = " · ".join(f"{g.title} {len(g.todos)}" for g in collapsed)

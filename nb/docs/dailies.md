@@ -18,10 +18,11 @@ nb today --all       # every notebook's daily for today, one after another
 nb -s today          # print it instead of opening the editor
 ```
 
-Under the day's note, `nb today` lists the **open todos from earlier dailies** of the same
+Under the day's note, `nb -s today` lists the **open todos from earlier dailies** of the same
 notebook, with no cutoff, so nothing unfinished drops out of sight. Days in this week show as
 the weekday, older ones as the date. This list is read live from the old files, and nothing is
-copied: completing an item marks it in the day it was written.
+copied: completing an item marks it in the day it was written. Opening the daily in the editor
+prints no list (the editor would cover it); `nb todo` and `nb week` show the same todos.
 
 ## Writing to it
 
