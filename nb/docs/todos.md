@@ -24,8 +24,13 @@ a relative date, and it is saved as the date it means at that moment:
 | `@due(+3)` | three days on |
 | `@due(tomorrow 2pm)` | `@due(2026-11-26 14:00)` |
 
-A relative word typed into a note by hand stays as text and isn't a due date. If it were, a
-todo written on Monday as "due friday" would still be due "friday" a month later.
+The same happens to a todo you type into a note that `nb` opened in your editor (`nb today`,
+`nb open`, `nb todo edit`): when the editor closes, the relative dates on the todo lines you
+added or changed are written as real dates.
+
+A relative word typed into a note any other way (an IDE, another app) stays as text and isn't a
+due date. If it were, a todo written on Monday as "due friday" would still be due "friday" a
+month later.
 
 `@priority()` is `1`/`2`/`3` or `high`/`medium`/`low`. `#tags` can go anywhere in the line.
 

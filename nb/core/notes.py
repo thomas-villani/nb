@@ -624,21 +624,32 @@ def open_note(path: Path, line: int | None = None) -> None:
     # Record the view
     record_note_view(path, config.notes_root)
 
-    # Capture mtime before editing
-    try:
-        mtime_before = path.stat().st_mtime
-    except OSError:
-        mtime_before = None
+    mtime_before, text_before = snapshot_before_edit(path)
 
     open_in_editor(path, line=line, editor=config.editor)
 
-    sync_note_after_edit(path, config.notes_root, mtime_before)
+    sync_note_after_edit(path, config.notes_root, mtime_before, text_before)
+
+
+def snapshot_before_edit(path: Path) -> tuple[float | None, str | None]:
+    """The file's mtime and text before an editor opens it, for sync_note_after_edit."""
+    try:
+        return path.stat().st_mtime, path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None, None
 
 
 def sync_note_after_edit(
-    path: Path, notes_root: Path, mtime_before: float | None
+    path: Path,
+    notes_root: Path,
+    mtime_before: float | None,
+    text_before: str | None = None,
 ) -> None:
     """Re-index a note after an editor session, if the file changed.
+
+    With ``text_before``, todo lines typed in the session get their relative due dates
+    (@due(today), @due(friday)) written as real dates first: the one place a note is
+    rewritten after hand editing, because nb opened the editor and knows what is new.
 
     Never raises. By the time this runs the editor has already written the file, so a
     failed re-index must not surface as a traceback that looks like a lost edit - the
@@ -648,6 +659,7 @@ def sync_note_after_edit(
         path: Absolute path to the note
         notes_root: Notes root directory
         mtime_before: The file's mtime before the editor ran, or None if unknown
+        text_before: The file's text before the editor ran, or None if unknown
 
     """
     try:
@@ -664,6 +676,10 @@ def sync_note_after_edit(
 
     print("Syncing nb...", end="", file=sys.stderr, flush=True)
     try:
+        if text_before is not None:
+            from nb.core.todos import resolve_due_in_file
+
+            resolve_due_in_file(path, text_before)
         update_note_mtime(path, notes_root)
         # Re-index the note to pick up any todo changes
         _reindex_note_after_edit(path, notes_root)

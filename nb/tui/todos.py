@@ -13,6 +13,7 @@ from wijjit.layout.bounds import Bounds
 from nb.config import get_config
 from nb.core.todos import (
     delete_todo_from_file,
+    resolve_due_input,
     set_todo_status_in_file,
     toggle_todo_in_file,
     update_todo_due_date,
@@ -769,7 +770,7 @@ def run_interactive_todos(
                 lines = content.split("\n")
 
                 # Find a good place to add the todo (after existing todos or at end)
-                todo_line = f"- [ ] {todo_text.strip()}"
+                todo_line = f"- [ ] {resolve_due_input(todo_text.strip())}"
                 insert_idx = len(lines)
 
                 # Look for existing todo section

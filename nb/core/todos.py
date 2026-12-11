@@ -93,6 +93,40 @@ def resolve_due_input(text: str) -> str:
     return DUE_PATTERN.sub(resolve, text)
 
 
+def resolve_due_in_file(path: Path, text_before: str) -> int:
+    """After an editor session: give the todo lines typed in it a real due date.
+
+    Only checkbox lines that were not in ``text_before`` (the file as it was when the
+    editor opened) are touched, so a relative @due is read as of the day it was typed; one
+    left in the note from an earlier day stays text rather than drifting to a new date.
+    Returns the number of lines rewritten (0 leaves the file alone).
+    """
+    if not can_toggle_linked_file(path):
+        return 0
+
+    # Bytes in and out, so line endings stay as the editor left them.
+    lines = path.read_bytes().decode("utf-8").splitlines(keepends=True)
+    known = {line.strip() for line in text_before.splitlines()}
+
+    changed = 0
+    in_code_block = False
+    for i, line in enumerate(lines):
+        body = line.rstrip("\r\n")
+        if CODE_FENCE_PATTERN.match(body):
+            in_code_block = not in_code_block
+            continue
+        if in_code_block or body.strip() in known or not TODO_PATTERN.match(body):
+            continue
+        resolved = resolve_due_input(body)
+        if resolved != body:
+            lines[i] = resolved + line[len(body) :]
+            changed += 1
+
+    if changed:
+        path.write_bytes("".join(lines).encode("utf-8"))
+    return changed
+
+
 def parse_priority(content: str) -> Priority | None:
     """Extract priority from todo content.
 

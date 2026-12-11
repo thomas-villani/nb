@@ -1277,19 +1277,15 @@ def todo_edit(todo_id: str) -> None:
     config = get_config()
     path = t.source.path
 
-    # Capture mtime before edit
-    try:
-        mtime_before = path.stat().st_mtime
-    except OSError:
-        mtime_before = None
+    from nb.core.notes import snapshot_before_edit, sync_note_after_edit
+
+    mtime_before, text_before = snapshot_before_edit(path)
 
     console.print(f"[dim]Opening {path.name}:{t.line_number}...[/dim]")
     open_in_editor(path, line=t.line_number, editor=config.editor)
 
     # Sync if file was modified
-    from nb.core.notes import sync_note_after_edit
-
-    sync_note_after_edit(path, config.notes_root, mtime_before)
+    sync_note_after_edit(path, config.notes_root, mtime_before, text_before)
 
 
 @todo.command("delete")

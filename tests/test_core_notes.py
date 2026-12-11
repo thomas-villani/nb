@@ -238,3 +238,41 @@ class TestSyncNoteAfterEdit:
         )
 
         assert len(called) == 1
+
+    def test_resolves_relative_due_on_lines_typed_in_the_editor(
+        self, mock_config, fixed_today
+    ):
+        from nb.core import notes as notes_mod
+
+        path = create_note(Path("projects/due.md"), title="Due")
+        before = path.read_text(encoding="utf-8") + "- [ ] Old one @due(friday)\n"
+        path.write_bytes(
+            (
+                before
+                + "- [ ] Make account @due(today)\r\n"
+                + "plain text @due(today)\n"
+                + "```\n- [ ] in code @due(today)\n```\n"
+            ).encode("utf-8")
+        )
+
+        notes_mod.sync_note_after_edit(path, mock_config.notes_root, None, before)
+
+        after = path.read_bytes().decode("utf-8")
+        assert "- [ ] Make account @due(2025-11-28)\r\n" in after
+        assert (
+            "- [ ] Old one @due(friday)\n" in after
+        )  # there before the session: not ours to date
+        assert "plain text @due(today)\n" in after
+        assert "- [ ] in code @due(today)\n" in after
+
+    def test_leaves_file_alone_without_a_snapshot(self, mock_config, fixed_today):
+        from nb.core import notes as notes_mod
+
+        path = create_note(Path("projects/nosnap.md"), title="No snapshot")
+        with path.open("a", encoding="utf-8") as f:
+            f.write("- [ ] Thing @due(today)\n")
+        text = path.read_text(encoding="utf-8")
+
+        notes_mod.sync_note_after_edit(path, mock_config.notes_root, None)
+
+        assert path.read_text(encoding="utf-8") == text
