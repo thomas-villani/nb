@@ -8,7 +8,6 @@ from nb.utils.dates import (
     format_date,
     get_month_range,
     get_relative_date_label,
-    get_week_folder_name,
     get_week_range,
     get_weeks_ago,
     is_date_in_range,
@@ -16,7 +15,6 @@ from nb.utils.dates import (
     parse_date_range,
     parse_fuzzy_date,
     parse_fuzzy_date_future,
-    parse_week_folder_name,
 )
 
 
@@ -264,48 +262,6 @@ class TestGetWeekRange:
         assert end == dt
 
 
-class TestGetWeekFolderName:
-    """Tests for get_week_folder_name function."""
-
-    def test_same_month(self):
-        dt = date(2025, 11, 26)  # Wed in week Nov24-Nov30
-        result = get_week_folder_name(dt)
-        assert result == "Nov24-Nov30"
-
-    def test_cross_month(self):
-        dt = date(2025, 11, 28)  # Fri in week Nov24-Nov30
-        result = get_week_folder_name(dt)
-        assert result == "Nov24-Nov30"
-
-        # A week that crosses Dec
-        dt = date(2025, 12, 1)  # Mon
-        result = get_week_folder_name(dt)
-        assert result == "Dec01-Dec07"
-
-
-class TestParseWeekFolderName:
-    """Tests for parse_week_folder_name function."""
-
-    def test_same_month(self):
-        result = parse_week_folder_name("Nov24-Nov30", 2025)
-        assert result is not None
-        start, end = result
-        assert start == date(2025, 11, 24)
-        assert end == date(2025, 11, 30)
-
-    def test_cross_year(self):
-        result = parse_week_folder_name("Dec29-Jan04", 2025)
-        assert result is not None
-        start, end = result
-        assert start == date(2025, 12, 29)
-        assert end == date(2026, 1, 4)
-
-    def test_invalid_format(self):
-        assert parse_week_folder_name("invalid", 2025) is None
-        assert parse_week_folder_name("Nov-Dec", 2025) is None
-        assert parse_week_folder_name("11-24-11-30", 2025) is None
-
-
 class TestGetWeeksAgo:
     """Tests for get_weeks_ago function."""
 
@@ -471,111 +427,6 @@ class TestParseDateRange:
         assert end == date(2025, 11, 26)
 
 
-class TestIsRelativeDate:
-    """Tests for is_relative_date function."""
-
-    def test_today_is_relative(self):
-        from nb.utils.dates import is_relative_date
-
-        assert is_relative_date("today") is True
-        assert is_relative_date("TODAY") is True
-
-    def test_tomorrow_is_relative(self):
-        from nb.utils.dates import is_relative_date
-
-        assert is_relative_date("tomorrow") is True
-
-    def test_yesterday_is_relative(self):
-        from nb.utils.dates import is_relative_date
-
-        assert is_relative_date("yesterday") is True
-
-    def test_weekday_is_relative(self):
-        from nb.utils.dates import is_relative_date
-
-        assert is_relative_date("friday") is True
-        assert is_relative_date("Monday") is True
-        assert is_relative_date("next friday") is True
-        assert is_relative_date("last monday") is True
-
-    def test_relative_with_time(self):
-        from nb.utils.dates import is_relative_date
-
-        assert is_relative_date("today 2pm") is True
-        assert is_relative_date("tomorrow 14:30") is True
-        assert is_relative_date("friday 9am") is True
-
-    def test_iso_date_not_relative(self):
-        from nb.utils.dates import is_relative_date
-
-        assert is_relative_date("2025-12-01") is False
-        assert is_relative_date("dec 15") is False
-
-    def test_empty_not_relative(self):
-        from nb.utils.dates import is_relative_date
-
-        assert is_relative_date("") is False
-        assert is_relative_date("   ") is False
-
-
-class TestParseFuzzyDatetime:
-    """Tests for parse_fuzzy_datetime function."""
-
-    def test_date_only(self, fixed_today: date):
-        from datetime import datetime
-
-        from nb.utils.dates import parse_fuzzy_datetime
-
-        result = parse_fuzzy_datetime("2025-12-01")
-        assert result == datetime(2025, 12, 1, 0, 0)
-
-    def test_relative_date(self, fixed_today: date):
-        from datetime import datetime, time
-
-        from nb.utils.dates import parse_fuzzy_datetime
-
-        result = parse_fuzzy_datetime("today")
-        assert result == datetime.combine(fixed_today, time.min)
-
-    def test_with_time_24h(self, fixed_today: date):
-        from datetime import datetime, time
-
-        from nb.utils.dates import parse_fuzzy_datetime
-
-        result = parse_fuzzy_datetime("today 14:30")
-        assert result == datetime.combine(fixed_today, time(14, 30))
-
-    def test_with_time_12h_pm(self, fixed_today: date):
-        from datetime import datetime, time
-
-        from nb.utils.dates import parse_fuzzy_datetime
-
-        result = parse_fuzzy_datetime("today 2pm")
-        assert result == datetime.combine(fixed_today, time(14, 0))
-
-    def test_with_time_12h_am(self, fixed_today: date):
-        from datetime import datetime, time
-
-        from nb.utils.dates import parse_fuzzy_datetime
-
-        result = parse_fuzzy_datetime("today 9am")
-        assert result == datetime.combine(fixed_today, time(9, 0))
-
-    def test_iso_date_with_time(self):
-        from datetime import datetime
-
-        from nb.utils.dates import parse_fuzzy_datetime
-
-        result = parse_fuzzy_datetime("2025-12-01 09:30")
-        assert result == datetime(2025, 12, 1, 9, 30)
-
-    def test_empty_returns_none(self):
-        from nb.utils.dates import parse_fuzzy_datetime
-
-        assert parse_fuzzy_datetime("") is None
-        assert parse_fuzzy_datetime("   ") is None
-
-
 class TestFormatDatetime:
     """Tests for format_datetime function."""
 
@@ -640,15 +491,14 @@ class TestPlusNSyntax:
         expected = datetime.combine(fixed_today + timedelta(days=3), time(14, 0))
         assert result == expected
 
-    def test_plus_is_relative(self):
-        from nb.utils.dates import is_relative_date
 
-        assert is_relative_date("+7") is True
-        assert is_relative_date("+30") is True
-        assert is_relative_date("+1") is True
+def test_future_next_weekday_is_strictly_after_today(fixed_today):
+    """fixed_today is Friday 2025-11-28."""
+    from datetime import date
 
-    def test_plus_with_time_is_relative(self):
-        from nb.utils.dates import is_relative_date
+    from nb.utils.dates import parse_fuzzy_date_future
 
-        assert is_relative_date("+7 2pm") is True
-        assert is_relative_date("+1 9am") is True
+    assert parse_fuzzy_date_future("friday") == date(2025, 11, 28)  # today
+    assert parse_fuzzy_date_future("next friday") == date(2025, 12, 5)
+    assert parse_fuzzy_date_future("next monday") == date(2025, 12, 1)
+    assert parse_fuzzy_date_future("last friday") == date(2025, 11, 21)

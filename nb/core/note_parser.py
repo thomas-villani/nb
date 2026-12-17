@@ -75,41 +75,53 @@ def get_note(path: Path, notes_root: Path | None = None) -> Note | None:
         date=note_date,
         tags=tags,
         links=links,
-        attachments=[],  # Lazy-loaded via get_attachments_for_parent() when needed
         notebook=notebook,
         content_hash=content_hash,
     )
 
 
 def get_notebook_for_path(path: Path) -> str:
-    """Determine the notebook from a note's path.
+    """The notebook a note belongs to.
 
-    The notebook is the first directory component of the path.
-    For example:
-    - "daily/2025/11/2025-11-26.md" -> "daily"
+    PATH is absolute or relative to notes_root. The registered notebook whose directory
+    contains it wins; otherwise the first directory under notes_root is used, so loose
+    folders still group sensibly:
+
+    - "daily/2025-11-26.md" -> "daily"
     - "projects/myapp/notes.md" -> "projects"
     - "standalone.md" -> "" (no notebook)
     """
+    owner = get_config().notebook_for_path(path)
+    if owner is not None:
+        return owner[0].name
     parts = path.parts
+    if path.is_absolute():
+        try:
+            parts = path.relative_to(get_config().notes_root).parts
+        except ValueError:
+            return ""
     if len(parts) > 1:
         return parts[0]
     return ""
 
 
 def get_sections_for_path(path: Path) -> list[str]:
-    """Extract subdirectory sections from a note's path.
-
-    Returns all intermediate directory names between the notebook
-    and the filename. These represent the hierarchical "sections"
-    within a notebook.
+    """Subdirectories between a note's notebook directory and the file.
 
     Examples:
         - "projects/myapp/docs/api.md" -> ["myapp", "docs"]
-        - "daily/2025/Nov25-Dec01/2025-11-27.md" -> ["2025", "Nov25-Dec01"]
         - "projects/readme.md" -> []
         - "standalone.md" -> []
     """
+    owner = get_config().notebook_for_path(path)
+    if owner is not None:
+        return list(owner[1].parts[:-1])
     parts = path.parts
+    if path.is_absolute():
+        try:
+            parts = path.relative_to(get_config().notes_root).parts
+        except ValueError:
+            return []
     if len(parts) <= 2:
         return []  # No subdirectories (just notebook/filename or just filename)
     # Skip first (notebook) and last (filename)

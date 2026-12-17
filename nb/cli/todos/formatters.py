@@ -40,10 +40,6 @@ def format_todo_as_checkbox(t) -> str:
     if t.priority:
         parts.append(f"@priority({t.priority.value})")
 
-    # Add owner/assignee
-    if t.owner:
-        parts.append(f"@owner({t.owner})")
-
     # Add tags
     for tag in t.tags:
         parts.append(f"#{tag}")
@@ -55,7 +51,15 @@ def _get_todo_source_parts(t) -> dict[str, str]:
     """Extract source parts (notebook, note, section) from a todo.
 
     Returns a dict with keys: notebook, note, section (all may be empty strings).
+    Cached on the todo: a listing asks for it several times per row.
     """
+    cached = t.__dict__.get("_source_parts")
+    if cached is None:
+        cached = t.__dict__["_source_parts"] = _compute_source_parts(t)
+    return cached
+
+
+def _compute_source_parts(t) -> dict[str, str]:
     result = {"notebook": "", "note": "", "section": t.section or ""}
 
     if not t.source:
@@ -86,6 +90,12 @@ def _get_todo_source_parts(t) -> dict[str, str]:
     else:
         # Regular note - show notebook/[section/]filename
         config = get_config()
+        owner = config.notebook_for_path(t.source.path)
+        if owner is not None:
+            nb_config, rel = owner
+            result["notebook"] = nb_config.name
+            result["note"] = rel.with_suffix("").as_posix()
+            return result
         try:
             rel_path = t.source.path.relative_to(config.notes_root)
             if len(rel_path.parts) > 2:
@@ -852,12 +862,7 @@ def _print_todo(
         content_part = content_display
 
     priority_part = f"[magenta]{priority_str:>2}[/magenta]" if priority_str else "  "
-    # Owner chip shown alongside tags in the full layout (rightmost channel)
-    owner_part = ""
-    if t.owner and show_created:
-        owner_part = f"  [green]@{t.owner}[/green]"
     tags_part = f"  [cyan]{tags_str}[/cyan]" if tags_str else ""
-    tags_part = owner_part + tags_part
 
     # Build line based on visible columns
     # ID stays left-aligned, indent comes after ID before checkbox

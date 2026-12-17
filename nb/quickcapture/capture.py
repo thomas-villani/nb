@@ -42,19 +42,17 @@ def list_locations() -> list[Location]:
     return locations
 
 
-def _resolve_today_note(notebook: str) -> Path:
-    """Resolve (creating if needed) today's note within ``notebook``.
+def _resolve_today_note(notebook: str | None) -> Path:
+    """Today's daily in ``notebook`` (created if needed), as ``nb today -n``.
 
-    Mirrors the behaviour of the MCP ``remember`` tool and ``nb today``: a
-    date-based notebook gets today's dated note; a flat notebook gets a note
-    named for today's date.
+    ``None`` means the default notebook, not the working-directory context: the
+    tray app's working directory says nothing about where a capture belongs.
     """
-    from nb.core.notebooks import ensure_notebook_note, is_notebook_date_based
+    from nb.core.daily import ensure_daily
 
-    today = date.today()
-    if is_notebook_date_based(notebook):
-        return ensure_notebook_note(notebook, dt=today)
-    return ensure_notebook_note(notebook, dt=today, name=today.isoformat())
+    return ensure_daily(
+        date.today(), notebook or get_config().effective_default_notebook()
+    )
 
 
 def capture_text(
@@ -85,36 +83,23 @@ def capture_text(
 
 
 def _capture_todo(text: str, notebook: str | None) -> str:
-    from nb.core.todos import add_todo_to_daily_note, add_todo_to_note
-
-    if notebook is None:
-        todo = add_todo_to_daily_note(text)
-        return f"Added todo to {todo.source.path.name}"
+    from nb.core.todos import add_todo_to_note
 
     path = _resolve_today_note(notebook)
-    todo = add_todo_to_note(text, path)
-    return f"Added todo to {notebook}/{path.name}"
+    add_todo_to_note(text, path)
+    return f"Added todo to {notebook + '/' if notebook else ''}{path.name}"
 
 
 def _capture_plain(text: str, notebook: str | None) -> str:
-    from nb.core.notes import (
-        _reindex_note_after_edit,
-        append_to_daily_note,
-        ensure_daily_note,
-    )
+    from nb.core.daily import append_to_daily
+    from nb.core.notes import _reindex_note_after_edit
 
     config = get_config()
-    today = date.today()
-    if notebook is None:
-        path = ensure_daily_note(today)
-        dest = path.name
-    else:
-        path = _resolve_today_note(notebook)
-        dest = f"{notebook}/{path.name}"
+    path = _resolve_today_note(notebook)
+    dest = f"{notebook}/{path.name}" if notebook else path.name
 
     timestamp = datetime.now().strftime(f"{config.date_format} {config.time_format}")
-    # Targets today's section when the note is a weekly file
-    append_to_daily_note(path, f"{timestamp}: {text}", today)
+    append_to_daily(path, f"{timestamp}: {text}")
 
     _reindex_note_after_edit(path, config.notes_root)
     return f"Logged to {dest}"

@@ -110,6 +110,27 @@ class RecordingSession:
         """Duration in seconds since recording started."""
         return (datetime.now() - self.started_at).total_seconds()
 
+    def live_levels(self) -> tuple[float | None, float | None]:
+        """RMS of the newest captured chunk, as (mic, system); None for a channel
+        with no chunk buffered right now (not recorded, or just flushed to disk).
+
+        For the recording widget's meters. Only references are taken under the
+        lock (the capture threads block on it); the math happens outside.
+        """
+        with self._buffer_lock:
+            mic = self._mic_buffer[-1] if self._mic_buffer else None
+            system = self._loopback_buffer[-1] if self._loopback_buffer else None
+
+        def rms(chunk: Any) -> float | None:
+            if chunk is None or len(chunk) == 0:
+                return None
+            import numpy as np
+
+            data = np.asarray(chunk, dtype=np.float32)
+            return float(np.sqrt(np.mean(data * data)))
+
+        return rms(mic), rms(system)
+
     def wait_for_start(self, timeout: float = 5.0) -> bool:
         """Wait for recording to actually start capturing audio.
 

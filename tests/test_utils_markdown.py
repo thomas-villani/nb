@@ -8,7 +8,6 @@ from pathlib import Path
 from nb.utils.markdown import (
     H1_PATTERN,
     WIKI_LINK_PATTERN,
-    create_daily_note_template,
     create_note_template,
     extract_date,
     extract_tags,
@@ -119,6 +118,13 @@ Body text here.
 
         assert meta == {}
         assert "# Just a heading" in body
+
+    def test_invalid_yaml_is_not_fatal(self, tmp_path: Path):
+        note = tmp_path / "test.md"
+        text = '---\nsources: Gmail "FW: Mega" chain; a: b\n---\n\n# Title\n'
+        note.write_text(text, encoding="utf-8")
+
+        assert parse_note_file(note) == ({}, text)
 
     def test_empty_frontmatter(self, tmp_path: Path):
         note = tmp_path / "test.md"
@@ -354,15 +360,3 @@ class TestCreateNoteTemplate:
 
         # Default format includes day of week from config.daily_title_format
         assert "# Notes - Wednesday, November 26, 2025" in result
-
-
-class TestCreateDailyNoteTemplate:
-    """Tests for create_daily_note_template function."""
-
-    def test_daily_template(self):
-        result = create_daily_note_template(date(2025, 11, 26))
-
-        assert "---" in result
-        assert "date:" in result
-        # Default format includes day of week from config.daily_title_format
-        assert "# Wednesday, November 26, 2025" in result

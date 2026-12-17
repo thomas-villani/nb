@@ -15,7 +15,6 @@ from .models import (
     DEFAULT_EDITOR,
     ClipConfig,
     Config,
-    GitConfig,
     InboxConfig,
     LLMConfig,
     LLMModelConfig,
@@ -23,12 +22,9 @@ from .models import (
     NotebookConfig,
     RaindropConfig,
     RecorderConfig,
-    TeamConfig,
 )
 from .parsers import (
     _parse_clip_config,
-    _parse_embeddings,
-    _parse_git_config,
     _parse_inbox_config,
     _parse_kanban_boards,
     _parse_llm_config,
@@ -36,7 +32,6 @@ from .parsers import (
     _parse_notebooks,
     _parse_recorder_config,
     _parse_search,
-    _parse_team_config,
     _parse_todo_config,
     _parse_todo_views,
     expand_path,
@@ -103,20 +98,18 @@ def load_config(config_path: Path | None = None) -> Config:
     # Note: linked_todos and linked_notes are stored in the database, not config
     todo_views = _parse_todo_views(data.get("todo_views", []))
     kanban_boards = _parse_kanban_boards(data.get("kanban_boards", []))
-    embeddings = _parse_embeddings(data.get("embeddings"))
     search = _parse_search(data.get("search"))
     todo_config = _parse_todo_config(data.get("todo"))
     recorder_config = _parse_recorder_config(data.get("recorder"))
     clip_config = _parse_clip_config(data.get("clip"))
     inbox_config = _parse_inbox_config(data.get("inbox"))
-    git_config = _parse_git_config(data.get("git"))
     llm_config = _parse_llm_config(data.get("llm"))
     mcp_config = _parse_mcp_config(data.get("mcp"))
-    team_config = _parse_team_config(data.get("team"))
     date_format = data.get("date_format", "%Y-%m-%d")
     time_format = data.get("time_format", "%H:%M")
     daily_title_format = data.get("daily_title_format", "%A, %B %d, %Y")
     week_start_day = data.get("week_start_day", "monday")
+    default_notebook = data.get("default_notebook") or None
 
     return Config(
         notes_root=notes_root,
@@ -125,20 +118,18 @@ def load_config(config_path: Path | None = None) -> Config:
         notebooks=notebooks,
         todo_views=todo_views,
         kanban_boards=kanban_boards,
-        embeddings=embeddings,
         search=search,
         todo=todo_config,
         recorder=recorder_config,
         clip=clip_config,
         inbox=inbox_config,
-        git=git_config,
         llm=llm_config,
         mcp=mcp_config,
-        team=team_config,
         date_format=date_format,
         time_format=time_format,
         daily_title_format=daily_title_format,
         week_start_day=week_start_day,
+        default_notebook=default_notebook,
     )
 
 
@@ -203,36 +194,19 @@ def _serialize_dataclass_fields(
 def _serialize_notebook(nb: NotebookConfig) -> dict[str, Any]:
     """Serialize a NotebookConfig to a dict.
 
-    Always includes: name, date_based
-    Conditionally includes: todo_exclude (if True), path, color, icon, template, sections (if not None/empty)
+    Always includes: name
+    Conditionally includes: path, color, icon (if set)
 
     """
     result: dict[str, Any] = {
         "name": nb.name,
-        "date_based": nb.date_based,
     }
-    if nb.todo_exclude:
-        result["todo_exclude"] = True
     if nb.path is not None:
         result["path"] = str(nb.path)
     if nb.color is not None:
         result["color"] = nb.color
     if nb.icon is not None:
         result["icon"] = nb.icon
-    if nb.template is not None:
-        result["template"] = nb.template
-    if nb.shared:
-        result["shared"] = True
-    if nb.subdir is not None:
-        result["subdir"] = nb.subdir
-    if nb.sections:
-        sections_data = []
-        for sec in nb.sections:
-            sec_dict: dict[str, Any] = {"name": sec.name}
-            if sec.todo_exclude:
-                sec_dict["todo_exclude"] = True
-            sections_data.append(sec_dict)
-        result["sections"] = sections_data
     return result
 
 
@@ -243,8 +217,7 @@ def save_config(config: Config) -> None:
     to Config or its nested dataclasses, ensure they are handled here.
 
     Serialization strategies:
-    - embeddings, todo: All fields serialized (use _serialize_dataclass_fields)
-    - search: All fields except serper_api_key (use env var for security)
+    - search, todo: All fields serialized (use _serialize_dataclass_fields)
     - recorder: Only non-default values, excluding deepgram_api_key (security)
     - clip: Only non-default values (compare with defaults instance)
     - inbox: Only non-default values, with nested raindrop config
@@ -255,13 +228,7 @@ def save_config(config: Config) -> None:
     # Notebooks: custom serialization with conditional fields
     notebooks_data = [_serialize_notebook(nb) for nb in config.notebooks]
 
-    # Embeddings: all fields except api_key (use env var for security)
-    embeddings_data = _serialize_dataclass_fields(
-        config.embeddings, exclude={"api_key"}
-    )
-
-    # Search: all fields except api_key (use env var for security)
-    search_data = _serialize_dataclass_fields(config.search, exclude={"serper_api_key"})
+    search_data = _serialize_dataclass_fields(config.search)
 
     # Todo: all fields
     todo_data = _serialize_dataclass_fields(config.todo)
@@ -294,22 +261,13 @@ def save_config(config: Config) -> None:
     if raindrop_data:
         inbox_data["raindrop"] = raindrop_data
 
-    # Git: only non-default values
-    git_defaults = GitConfig()
-    git_data = _serialize_dataclass_fields(config.git, defaults=git_defaults)
-
     # MCP: only non-default values
     mcp_defaults = McpConfig()
     mcp_data = _serialize_dataclass_fields(config.mcp, defaults=mcp_defaults)
 
-    # Team: only non-default (non-None) values
-    team_data = _serialize_dataclass_fields(config.team, defaults=TeamConfig())
-
     # LLM: only non-default values, exclude api_key (use env var)
     llm_data: dict[str, Any] = {}
     llm_defaults = LLMConfig()
-    if config.llm.provider != llm_defaults.provider:
-        llm_data["provider"] = config.llm.provider
     if config.llm.base_url:
         llm_data["base_url"] = config.llm.base_url
     if config.llm.max_tokens != llm_defaults.max_tokens:
@@ -356,7 +314,6 @@ def save_config(config: Config) -> None:
                 }
                 for board in config.kanban_boards
             ],
-            "embeddings": embeddings_data,
             "search": search_data,
             "todo": todo_data,
             "date_format": config.date_format,
@@ -366,6 +323,9 @@ def save_config(config: Config) -> None:
         }
     )
 
+    if config.default_notebook:
+        data["default_notebook"] = config.default_notebook
+
     # Only include optional configs if they have non-default settings
     if recorder_data:
         data["recorder"] = recorder_data
@@ -373,14 +333,10 @@ def save_config(config: Config) -> None:
         data["clip"] = clip_data
     if inbox_data:
         data["inbox"] = inbox_data
-    if git_data:
-        data["git"] = git_data
     if llm_data:
         data["llm"] = llm_data
     if mcp_data:
         data["mcp"] = mcp_data
-    if team_data:
-        data["team"] = team_data
 
     config.config_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -448,26 +404,17 @@ def init_config(notes_root: Path | None = None) -> Config:
 
 def add_notebook(
     name: str,
-    date_based: str | bool = False,
-    todo_exclude: bool = False,
     path: Path | None = None,
     color: str | None = None,
     icon: str | None = None,
-    shared: bool = False,
-    subdir: str | None = None,
 ) -> NotebookConfig:
     """Add a new notebook to the configuration.
 
     Args:
         name: Name of the notebook
-        date_based: Date organization mode - False/"none" for flat, True/"daily" for daily,
-                   or "weekly" for weekly notes with daily sections
-        todo_exclude: Whether to exclude from nb todo by default
         path: External path (None for internal notebook)
         color: Display color for the notebook
         icon: Display icon/emoji for the notebook
-        shared: Whether this is a multiplayer notebook synced over git
-        subdir: For shared notebooks, the content dir relative to the repo root
 
     Returns:
         The created NotebookConfig
@@ -488,13 +435,9 @@ def add_notebook(
     # Create the notebook config
     nb = NotebookConfig(
         name=name,
-        date_based=date_based,
-        todo_exclude=todo_exclude,
         path=path,
         color=color,
         icon=icon,
-        shared=shared,
-        subdir=subdir,
     )
 
     # Add to config and save

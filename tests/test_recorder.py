@@ -14,8 +14,7 @@ from click.testing import CliRunner
 from nb import config as config_module
 from nb.cli import cli
 from nb.cli import utils as cli_utils_module
-from nb.config import Config, EmbeddingsConfig, NotebookConfig
-from nb.index import scanner as scanner_module
+from nb.config import Config, NotebookConfig
 from nb.index.db import reset_db
 from nb.index.search import reset_search
 
@@ -42,11 +41,10 @@ def cli_config(tmp_path: Path):
         notes_root=notes_root,
         editor="echo",
         notebooks=[
-            NotebookConfig(name="daily", date_based=True),
-            NotebookConfig(name="projects", date_based=False),
-            NotebookConfig(name="work", date_based=False),
+            NotebookConfig(name="daily"),
+            NotebookConfig(name="projects"),
+            NotebookConfig(name="work"),
         ],
-        embeddings=EmbeddingsConfig(),
         date_format="%Y-%m-%d",
         time_format="%H:%M",
     )
@@ -56,12 +54,8 @@ def cli_config(tmp_path: Path):
         if not nb.is_external:
             (notes_root / nb.name).mkdir(exist_ok=True)
 
-    scanner_module.ENABLE_VECTOR_INDEXING = False
-
     yield cfg
 
-    # Cleanup - IMPORTANT: restore ENABLE_VECTOR_INDEXING to avoid affecting other tests/processes
-    scanner_module.ENABLE_VECTOR_INDEXING = True
     reset_search()  # Must reset before config to avoid stale references
     config_module.reset_config()
     reset_db()
@@ -79,7 +73,10 @@ def mock_cli_config(cli_config: Config, monkeypatch: pytest.MonkeyPatch):
     config_module.reset_config()
     reset_db()
     monkeypatch.setattr(config_module, "_config", cli_config)
-    monkeypatch.setattr(config_module, "get_config", lambda: cli_config)
+    monkeypatch.setattr(config_module, "_config", cli_config)
+    # Patch load_config, not get_config: modules imported mid-test would
+    # capture a get_config lambda and keep it after the test ends.
+    monkeypatch.setattr(config_module, "load_config", lambda *a, **k: cli_config)
     monkeypatch.setattr(cli_utils_module, "get_config", lambda: cli_config)
     return cli_config
 

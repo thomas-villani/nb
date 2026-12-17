@@ -14,7 +14,7 @@ from nb.core.inbox.raindrop import (
     get_items_needing_sync,
     is_item_clipped,
     list_clipped_items,
-    list_inbox_items,
+    list_pending_items,
     record_clipped_item,
     update_sync_metadata,
 )
@@ -38,7 +38,7 @@ __all__ = [
     "get_items_needing_sync",
     "is_item_clipped",
     "list_clipped_items",
-    "list_inbox_items",
+    "list_pending_items",
     "record_clipped_item",
     "sync_clipped_items",
     "sync_item_note",

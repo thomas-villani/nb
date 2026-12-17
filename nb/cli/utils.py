@@ -22,9 +22,8 @@ from rich.progress import (
 from nb.config import get_config, init_config
 
 if TYPE_CHECKING:
-    from datetime import date
 
-    from nb.models import Todo
+    from nb.core.context import NotebookContext
 
 # Main console for stdout (user-facing output)
 console = Console(highlight=False)
@@ -268,6 +267,62 @@ class MultiStageProgress:
                 self._progress.update(self._current_task, completed=total)
 
 
+FRONTMATTER_MAX_LINES = 6  # fields shown by print_note before "… N more"
+
+
+def split_frontmatter(text: str) -> tuple[dict | None, str]:
+    """(frontmatter fields, body) of a note's text; (None, text) when it has none.
+
+    Only a leading `---` block that parses as a YAML mapping counts, so a note that
+    merely opens with a horizontal rule is left alone.
+    """
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, text
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            import yaml
+
+            try:
+                meta = yaml.safe_load("\n".join(lines[1:i]))
+            except yaml.YAMLError:
+                return None, text
+            if not isinstance(meta, dict):
+                return None, text
+            return meta, "\n".join(lines[i + 1 :]).lstrip("\n")
+    return None, text
+
+
+def _frontmatter_value(value: object) -> str:
+    if isinstance(value, (list, tuple)):
+        return ", ".join(_frontmatter_value(v) for v in value)
+    if isinstance(value, dict):
+        return ", ".join(f"{k}: {_frontmatter_value(v)}" for k, v in value.items())
+    return " ".join(str(value).split())  # one line, however long the field is
+
+
+def print_frontmatter(meta: dict) -> None:
+    """Frontmatter as a few gray lines under a tag icon: one field per line, each cut
+    to the terminal width, and at most FRONTMATTER_MAX_LINES of them."""
+    from rich.text import Text
+
+    fields = [(str(k), _frontmatter_value(v)) for k, v in meta.items()]
+    fields = [(k, v) for k, v in fields if v and v != "None"]
+    if not fields:
+        return
+    shown = fields[:FRONTMATTER_MAX_LINES]
+    rows = [f"{key}: {value}" for key, value in shown]
+    if len(fields) > len(shown):
+        rest = ", ".join(key for key, _ in fields[len(shown) :])
+        rows.append(f"… {len(fields) - len(shown)} more: {rest}")
+    for i, row in enumerate(rows):
+        lead = "🏷 " if i == 0 else "   "
+        console.print(
+            Text(lead + row, style="bright_black"), no_wrap=True, overflow="ellipsis"
+        )
+    console.print()
+
+
 def print_note(path: Path) -> None:
     """Print a note's content to console with markdown formatting."""
     from rich.markdown import Markdown
@@ -281,9 +336,13 @@ def print_note(path: Path) -> None:
     # Print header with path info
     console.print(f"[dim]─── {path.name} ───[/dim]\n")
 
-    # Render markdown
-    md = Markdown(content)
-    console.print(md)
+    # Frontmatter gets its own compact rendering: as markdown its `---` fences
+    # become horizontal rules and the fields run together into a heading.
+    meta, body = split_frontmatter(content)
+    if meta:
+        print_frontmatter(meta)
+
+    console.print(Markdown(body))
     console.print()
 
 
@@ -408,12 +467,7 @@ def resolve_note_for_todo_filter(
         Either or both may be None if not found/specified.
 
     """
-    from nb.core.aliases import get_note_by_alias
-    from nb.core.links import (
-        get_linked_file,
-        get_linked_note,
-        get_linked_note_in_notebook,
-    )
+    from nb.core.links import get_linked_note, get_linked_note_in_notebook
     from nb.utils.hashing import normalize_path
 
     config = get_config()
@@ -425,15 +479,6 @@ def resolve_note_for_todo_filter(
 
     # Strip @ prefix if present
     check_ref = note_ref[1:] if note_ref.startswith("@") else note_ref
-
-    # Check if it matches a note alias (from nb alias command)
-    alias_path = get_note_by_alias(check_ref)
-    if alias_path and alias_path.exists():
-        try:
-            rel_path = alias_path.relative_to(config.notes_root)
-            return (normalize_path(rel_path), section_pattern)
-        except ValueError:
-            return (normalize_path(alias_path), section_pattern)
 
     # If notebook specified, check for linked note in that notebook first
     if notebook:
@@ -447,15 +492,9 @@ def resolve_note_for_todo_filter(
     if linked_note:
         return (normalize_path(linked_note.path), section_pattern)
 
-    # Also check linked todo files (from config or DB)
-    # Note: linked files don't have notebooks, they're standalone todo files
-    linked_file = get_linked_file(check_ref)
-    if linked_file:
-        return (normalize_path(linked_file.path), section_pattern)
-
     # Try to resolve as a regular note (only if no @ prefix)
     if not note_ref.startswith("@"):
-        resolved_path = resolve_note(note_ref, notebook=notebook, interactive=True)
+        resolved_path = resolve_note_ref(note_ref, notebook=notebook)
         if resolved_path:
             # Return the path relative to notes_root for LIKE matching
             try:
@@ -466,154 +505,6 @@ def resolve_note_for_todo_filter(
                 return (normalize_path(resolved_path), section_pattern)
 
     return (None, section_pattern)
-
-
-def resolve_note(
-    note_ref: str,
-    notebook: str | None = None,
-    interactive: bool = True,
-) -> Path | None:
-    """Resolve a note reference, with fuzzy matching if no exact match.
-
-    Args:
-        note_ref: The note reference (name or path) to resolve.
-        notebook: Optional notebook to search within.
-        interactive: If True, prompt user to select from fuzzy matches.
-
-    Returns:
-        Resolved note Path, or None if not found/cancelled.
-
-    """
-    from nb.core.notebooks import get_notebook_notes_with_linked
-    from nb.core.notes import list_notes
-    from nb.utils.fuzzy import prompt_fuzzy_selection_with_context, resolve_with_fuzzy
-
-    config = get_config()
-
-    # Get candidate notes
-    # get_notebook_notes_with_linked returns tuples (path, is_linked, alias)
-    # list_notes returns just paths
-    note_paths: list[Path] = []
-    if notebook:
-        notes_with_linked = get_notebook_notes_with_linked(notebook)
-        note_paths = [path for path, _, _ in notes_with_linked]
-    else:
-        note_paths = list_notes(notes_root=config.notes_root)
-
-    if not note_paths:
-        return None
-
-    # Build a mapping from display names to paths
-    # Use stem (filename without extension) as the display name
-    name_to_path: dict[str, Path] = {}
-    # Also build a context mapping for better display in fuzzy selection
-    name_to_context: dict[str, str] = {}
-
-    for note_path in note_paths:
-        # Use the stem as the primary lookup key
-        stem = note_path.stem
-
-        # Determine notebook context for this note
-        note_notebook = None
-        try:
-            rel = note_path.relative_to(config.notes_root)
-            if len(rel.parts) > 1:
-                note_notebook = rel.parts[0]
-        except ValueError:
-            pass
-
-        if stem not in name_to_path:
-            name_to_path[stem] = note_path
-            # Store context showing the full notebook/note path
-            if note_notebook:
-                name_to_context[stem] = f"[dim]{note_notebook}/[/dim]{stem}"
-            else:
-                name_to_context[stem] = stem
-        else:
-            # Stem already exists, add with full path to disambiguate
-            if note_notebook:
-                full_ref = f"{note_notebook}/{stem}"
-                if full_ref not in name_to_path:
-                    name_to_path[full_ref] = note_path
-                    name_to_context[full_ref] = f"[dim]{note_notebook}/[/dim]{stem}"
-
-        # Also add notebook/stem for direct lookup
-        if note_notebook:
-            full_ref = f"{note_notebook}/{stem}"
-            if full_ref not in name_to_path:
-                name_to_path[full_ref] = note_path
-                name_to_context[full_ref] = f"[dim]{note_notebook}/[/dim]{stem}"
-
-    # Try exact match first (case-insensitive)
-    note_ref_lower = note_ref.lower()
-    for name, path in name_to_path.items():
-        if name.lower() == note_ref_lower:
-            return path
-
-    # Try fuzzy matching with context display
-    if interactive:
-        resolved_name = prompt_fuzzy_selection_with_context(
-            note_ref,
-            list(name_to_path.keys()),
-            name_to_context,
-            item_type="note",
-        )
-    else:
-        resolved_name = resolve_with_fuzzy(
-            note_ref,
-            list(name_to_path.keys()),
-            item_type="note",
-            interactive=False,
-        )
-
-    if resolved_name:
-        return name_to_path.get(resolved_name)
-
-    return None
-
-
-def find_notes_by_title(
-    title_query: str,
-    notebook: str | None = None,
-) -> list[tuple[Path, str]]:
-    """Find notes by partial title match (case-insensitive).
-
-    Args:
-        title_query: Partial title to search for
-        notebook: Optional notebook to filter
-
-    Returns:
-        List of (path, title) tuples sorted by title relevance
-    """
-    from nb.index.db import get_db
-
-    config = get_config()
-    db = get_db()
-
-    # Case-insensitive LIKE query on title column
-    if notebook:
-        rows = db.fetchall(
-            "SELECT path, title FROM notes WHERE notebook = ? AND title LIKE ? COLLATE NOCASE",
-            (notebook, f"%{title_query}%"),
-        )
-    else:
-        rows = db.fetchall(
-            "SELECT path, title FROM notes WHERE title LIKE ? COLLATE NOCASE",
-            (f"%{title_query}%",),
-        )
-
-    results = []
-    for row in rows:
-        note_path = config.notes_root / row["path"]
-        title = row["title"] or ""
-        if note_path.exists():
-            results.append((note_path, title))
-
-    # Sort by relevance: exact start match first, then by title length
-    title_lower = title_query.lower()
-    results.sort(key=lambda x: (not x[1].lower().startswith(title_lower), len(x[1])))
-
-    return results
 
 
 def get_display_path(path: Path) -> Path:
@@ -675,255 +566,162 @@ def open_or_show_note(path: Path, show: bool = False, line: int | None = None) -
         open_note(path, line=line)
 
 
-def get_daily_open_line(path: Path, dt: date) -> int | None:
-    """Line number to open a daily note at.
+def _pick_note(header: str, cands: list, limit: int = 15) -> Path:
+    """Numbered picker over resolver candidates; 0 cancels (raises UserCancelled)."""
+    from rich.markup import escape
+    from rich.prompt import Prompt
 
-    For weekly notes this is the day's section header, so the editor lands on
-    the current day rather than the top of the week. None for per-day notes.
-    """
-    from nb.core.notebooks import find_daily_section_range
+    from nb.utils.fuzzy import UserCancelled
 
-    section = find_daily_section_range(path, dt)
-    return section[0] + 1 if section else None
+    shown = cands[:limit]
+    console.print(f"[yellow]{escape(header)}[/yellow]")
+    for i, c in enumerate(shown, 1):
+        title = (
+            f"  [dim]{escape(c.title)}[/dim]"
+            if c.title and c.title.lower() != c.stem.lower()
+            else ""
+        )
+        console.print(f"  [cyan]{i}[/cyan]. {escape(c.label)}{title}")
+    if len(cands) > limit:
+        console.print(
+            f"  [dim]... and {len(cands) - limit} more; type more of the name[/dim]"
+        )
+    console.print("  [dim]0[/dim]. Cancel")
+    choice = Prompt.ask(
+        "Select", choices=[str(i) for i in range(len(shown) + 1)], default="1"
+    )
+    if choice == "0":
+        raise UserCancelled()
+    return shown[int(choice) - 1].path
 
 
 def resolve_note_ref(
     note_ref: str,
     notebook: str | None = None,
     ensure_exists: bool = True,
-    create_if_date_based: bool = False,
+    create_daily: bool = False,
     interactive: bool = True,
 ) -> Path | None:
-    """Unified note resolution handling all cases.
+    """Resolve a note reference to an absolute path (the staged matcher in nb.core.resolve).
 
-    Resolves a note reference to an absolute path, handling:
-    - Note aliases (created with 'nb alias')
-    - Linked note aliases (from 'nb link')
-    - notebook/note format parsing
-    - Date-based notebooks (e.g., "friday" -> daily note for Friday)
-    - Fuzzy matching for note names
-    - Path with/without .md extension
+    REF can be a note name or partial path ("ideas", "clients/meet"), a leading notebook
+    ("work/meet"), a member alias, a date ("friday": that day's daily), a title, or a
+    path to a file. The working directory's notebook is searched first, then every
+    notebook; `notebook` (-n) restricts the search to one.
 
     Args:
-        note_ref: The note reference. Can be:
-            - A note alias (e.g., "myalias")
-            - A linked note alias (e.g., "nbtodo")
-            - A notebook/note format (e.g., "daily/friday")
-            - A date string for date-based notebooks (e.g., "friday", "nov 26")
-            - A path relative to notes_root (e.g., "projects/ideas")
-        notebook: Optional notebook context. If provided:
-            - For date-based notebooks, note_ref is parsed as a date.
-            - For non-date-based notebooks, note_ref is treated as a note name.
-        ensure_exists: If True, return None for non-existent notes.
-            If False, return the resolved path even if the file doesn't exist.
-        create_if_date_based: If True and notebook is date-based, create the note
-            if it doesn't exist.
-        interactive: If True, prompt user to select from fuzzy matches.
+        note_ref: The reference as typed.
+        notebook: Explicit notebook (-n); fuzzy-matched when not an exact name.
+        ensure_exists: If False and nothing matches, return where a note named REF would
+            be created (the notebook's directory, or the current section), instead of None.
+        create_daily: If REF is a date, create that daily when missing.
+        interactive: Show a picker for several matches, and "did you mean" for none.
+            Non-interactive, several matches resolve to None.
 
     Returns:
-        Absolute path to the note, or None if not found.
+        Absolute path, or None.
+
+    Raises:
+        UserCancelled: The user cancelled a picker.
     """
-    from nb.core.aliases import get_note_by_alias
-    from nb.core.links import get_linked_note_in_notebook
-    from nb.core.notebooks import (
-        ensure_notebook_note,
-        get_notebook_note_path,
-        is_notebook_date_based,
-    )
-    from nb.utils.dates import parse_fuzzy_date
+    from nb.core.resolve import resolve_ref
 
     config = get_config()
 
-    # Parse notebook/note format if present
-    if "/" in note_ref and not notebook:
-        parts = note_ref.split("/", 1)
-        notebook = parts[0]
-        note_ref = parts[1]
+    if notebook and not config.get_notebook(notebook):
+        from nb.core.context import split_notebook_ref
 
-    # Check if note_ref is a note alias (only if no notebook specified)
-    if not notebook:
-        alias_path = get_note_by_alias(note_ref)
-        if alias_path and alias_path.exists():
-            return alias_path
+        name, _section = split_notebook_ref(notebook)
+        resolved_nb = resolve_notebook(name, interactive=interactive)
+        if not resolved_nb:
+            return None
+        notebook = resolved_nb
 
-    # Resolve notebook with fuzzy matching if specified
+    res = resolve_ref(note_ref, notebook=notebook, create_daily=create_daily)
+
+    if res.path is not None:
+        return res.path
+    if res.when is not None:  # a date whose daily doesn't exist
+        if ensure_exists:
+            return None
+        from nb.core.daily import daily_path
+
+        return daily_path(res.when, res.notebook)
+    if res.matches and interactive:
+        return _pick_note(f"Several notes match '{note_ref}':", res.matches)
+    if res.suggestions and interactive and ensure_exists:
+        return _pick_note(
+            f"No note matching '{note_ref}'. Did you mean:", res.suggestions
+        )
+    if ensure_exists or res.matches:
+        return None
+    return _new_note_path(res.rel, res.notebook)
+
+
+def _new_note_path(rel: str, notebook: str | None) -> Path | None:
+    """Where `nb open REL` would create a note: the notebook (or current section)."""
+    from nb.core.context import resolve_context
+
+    config = get_config()
+    here = resolve_context()
+    if notebook and (here is None or here.notebook != notebook):
+        here = resolve_context(notebook)
+    if here is None:
+        return None
+    base = config.notebook_dir(here.notebook)
+    if here.section and here.from_location:
+        base = base / here.section
+    path = base / rel.replace("\\", "/")
+    return path if path.suffix else path.with_suffix(".md")
+
+
+def resolve_cli_context(notebook: str | None = None) -> NotebookContext:
+    """Notebook context for a command: `-n notebook[/section]` (fuzzy-matched) or the
+    working directory, falling back to the default notebook. Exits if none applies."""
+    from nb.core.context import resolve_context, split_notebook_ref
+
     if notebook:
-        nb_config = config.get_notebook(notebook)
-        if not nb_config:
-            resolved = resolve_notebook(notebook, interactive=interactive)
-            if resolved:
-                notebook = resolved
-            else:
-                return None
+        name, section = split_notebook_ref(notebook)
+        resolved = resolve_notebook(name)
+        if not resolved:
+            console.print(f"[red]Notebook not found: {name}[/red]")
+            raise SystemExit(1)
+        notebook = f"{resolved}/{section}" if section else resolved
 
-        # Check if note_ref matches a linked note alias in this notebook
-        linked = get_linked_note_in_notebook(notebook, note_ref)
-        if linked:
-            return linked.path
-
-        # Handle date-based vs non-date-based notebooks
-        if is_notebook_date_based(notebook):
-            # First, try to find an exact file match (e.g., for transcript files)
-            # This handles cases like "2025-12-01_bizdev-weekly" which shouldn't
-            # be parsed as just the date "2025-12-01"
-            nb_path = config.get_notebook_path(notebook)
-            if nb_path:
-                # Search for exact filename match in the notebook
-                exact_matches = list(nb_path.rglob(f"{note_ref}.md"))
-                if not exact_matches:
-                    # Try without .md extension in case note_ref already has it
-                    if note_ref.endswith(".md"):
-                        exact_matches = list(nb_path.rglob(note_ref))
-                if exact_matches:
-                    return exact_matches[0]
-
-            # Fall back to date parsing
-            parsed = parse_fuzzy_date(note_ref)
-            if parsed:
-                if create_if_date_based:
-                    return ensure_notebook_note(notebook, dt=parsed)
-                else:
-                    note_path = get_notebook_note_path(notebook, dt=parsed)
-                    if ensure_exists and not note_path.exists():
-                        return None
-                    return note_path
-            else:
-                console.print(f"[red]Could not parse date: {note_ref}[/red]")
-                return None
-        else:
-            # Non-date-based notebook: treat note_ref as a name
-            try:
-                note_path = get_notebook_note_path(notebook, name=note_ref)
-            except ValueError as e:
-                console.print(f"[red]{e}[/red]")
-                return None
-
-            if not note_path.exists():
-                # Try fuzzy matching
-                resolved_path = resolve_note(
-                    note_ref, notebook=notebook, interactive=interactive
-                )
-                if resolved_path:
-                    # Convert to absolute if needed
-                    if not resolved_path.is_absolute():
-                        resolved_path = config.notes_root / resolved_path
-                    return resolved_path
-                if ensure_exists:
-                    return None
-            return note_path
-
-    # No notebook specified - check various possibilities
-
-    # First check if it's a path to an existing note
-    note_path = ensure_note_path(note_ref, notes_root=config.notes_root)
-    if note_path.exists():
-        return note_path
-
-    # Search for exact filename match anywhere in notes_root
-    # This handles cases like "2025-12-01_bizdev-weekly" which is nested in week folders
-    exact_matches = list(config.notes_root.rglob(f"{note_ref}.md"))
-    if not exact_matches and note_ref.endswith(".md"):
-        exact_matches = list(config.notes_root.rglob(note_ref))
-    if exact_matches:
-        return exact_matches[0]
-
-    # Try to parse as a date (for daily notes)
-    parsed = parse_fuzzy_date(note_ref)
-    if parsed:
-        from nb.core.notes import ensure_daily_note, get_daily_note_path
-
-        if create_if_date_based:
-            return ensure_daily_note(parsed)
-        else:
-            daily_path = get_daily_note_path(parsed)
-            if ensure_exists and not daily_path.exists():
-                return None
-            return daily_path
-
-    # Try fuzzy matching across all notes (filename-based)
-    resolved_path = resolve_note(note_ref, interactive=interactive)
-    if resolved_path:
-        # Convert to absolute if needed
-        if not resolved_path.is_absolute():
-            resolved_path = config.notes_root / resolved_path
-        return resolved_path
-
-    # Try title-based search as a fallback
-    if interactive:
-        from nb.utils.fuzzy import prompt_fuzzy_selection_with_context
-
-        title_matches = find_notes_by_title(note_ref, notebook=notebook)
-        if title_matches:
-            if len(title_matches) == 1:
-                # Single match - return it
-                return title_matches[0][0]
-            else:
-                # Multiple matches - prompt user to select
-                name_to_path: dict[str, Path] = {}
-                name_to_context: dict[str, str] = {}
-
-                for path, title in title_matches:
-                    # Use title as display name, with path for disambiguation
-                    rel_path = get_display_path(path)
-                    display_key = title if title else path.stem
-                    # Avoid duplicates
-                    if display_key in name_to_path:
-                        display_key = f"{title} ({rel_path})"
-                    name_to_path[display_key] = path
-                    name_to_context[display_key] = f"{title}  [dim]({rel_path})[/dim]"
-
-                resolved_name = prompt_fuzzy_selection_with_context(
-                    note_ref,
-                    list(name_to_path.keys()),
-                    name_to_context,
-                    item_type="note",
-                )
-                if resolved_name:
-                    return name_to_path.get(resolved_name)
-
-    return None
+    ctx = resolve_context(notebook)
+    if ctx is None:
+        console.print(
+            "[red]No notebooks yet. Run 'nb init' in a project directory.[/red]"
+        )
+        raise SystemExit(1)
+    return ctx
 
 
-def resolve_attachment_target(
-    target: str | None,
-) -> tuple[Path | None, Todo | None]:
-    """Resolve an attachment target to either a note path or todo.
+def pull_from_phone_quietly() -> None:
+    """The opportunistic phone pull at the start of `nb todo` / `nb today`: throttled,
+    bounded to about a second, silent unless something came in (see nb.phone.pull)."""
+    try:
+        from nb.phone.pull import maybe_pull
 
-    Args:
-        target: Target string. Can be:
-            - None (defaults to today's daily note)
-            - A todo ID (8+ chars, no slashes)
-            - A note path (relative to notes_root)
+        result = maybe_pull()
+    except Exception:
+        return
+    if result is None:
+        return
+    n = len(result.written)
+    if n:
+        console.print(
+            f"[dim]Pulled {n} item{'s' if n != 1 else ''} from your phone.[/dim]"
+        )
+    if result.deferred:
+        console.print(
+            f"[dim]{result.deferred} link{'s' if result.deferred != 1 else ''} from your "
+            "phone to clip: nb phone pull[/dim]"
+        )
+    if result.failed or result.error:
+        from rich.markup import escape
 
-    Returns:
-        Tuple of (note_path, todo). One will be set, the other None.
-        If target is a todo, returns (None, todo).
-        If target is a note, returns (note_path, None).
-        If target is None, returns (today's daily note path, None).
-        If target not found, returns (None, None).
-    """
-    from datetime import date
-
-    from nb.core.notes import ensure_daily_note
-
-    config = get_config()
-
-    if target is None:
-        # Default to today's note
-        return (ensure_daily_note(date.today()), None)
-
-    # Check if it looks like a todo ID (8+ chars, no path separators)
-    if len(target) >= 8 and "/" not in target and "\\" not in target:
-        t = find_todo(target)
-        if t:
-            return (None, t)
-        # Fall through to try as note path
-
-    # Treat as note path
-    note_path = ensure_note_path(target, notes_root=config.notes_root)
-
-    if not note_path.exists():
-        console.print(f"[red]Note not found: {target}[/red]")
-        return (None, None)
-
-    return (note_path, None)
+        problem = result.error or f"{len(result.failed)} phone item(s) failed"
+        console.print(
+            f"[yellow]{escape(problem)}[/yellow] [dim](nb phone pull for details)[/dim]"
+        )

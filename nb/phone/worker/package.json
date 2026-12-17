@@ -1,0 +1,9 @@
+{
+  "name": "nb-capture",
+  "private": true,
+  "type": "module",
+  "description": "nb phone capture Worker. Deployed by `nb phone deploy`; see nb/phone/README.md.",
+  "scripts": {
+    "test": "node --test"
+  }
+}

@@ -1,33 +1,22 @@
-"""Tests for the MCP memory server (nb/mcp).
+"""The MCP memory tools (remember, read_note, list_notebooks), provenance and audit.
 
-Most tests run without API keys: they exercise remember/read_note/list_notebooks
-and provenance/audit at the filesystem level. The real recall round-trip needs an
-embeddings backend, so it is marked `vectorized`; recall's formatting/allowlist
-logic is unit-tested here with a stubbed search.
+The rest of the tool set is tested in test_mcp_tools.py.
 """
 
 from __future__ import annotations
 
-import os
 from datetime import date, datetime
 
 import pytest
 
 from nb.config import Config
-from nb.index.search import SearchResult
 from nb.mcp import audit, provenance
 from nb.mcp.server import ensure_memory_notebook
 from nb.mcp.tools_memory import (
     MemoryContext,
     list_notebooks,
     read_note,
-    recall,
     remember,
-)
-
-requires_openai_key = pytest.mark.skipif(
-    not os.getenv("OPENAI_API_KEY"),
-    reason="requires OPENAI_API_KEY environment variable",
 )
 
 
@@ -101,7 +90,6 @@ def test_remember_auto_creates_memory_notebook(mock_cli_config: Config) -> None:
     ensure_memory_notebook("brain")
     nb = mock_cli_config.get_notebook("brain")
     assert nb is not None
-    assert nb.date_based is True
 
 
 def test_remember_appends_multiple_blocks(mcp_ctx: MemoryContext) -> None:
@@ -206,60 +194,3 @@ def test_readable_allowlist_blocks_other_notebooks(mock_cli_config: Config) -> N
     listed = list_notebooks(ctx)
     assert "projects" not in listed
     assert "memory" in listed
-
-
-# --------------------------------------------------------------------------- #
-# recall (formatting/allowlist unit test with stubbed search)
-# --------------------------------------------------------------------------- #
-def test_recall_formats_and_filters(
-    mcp_ctx: MemoryContext, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    results = [
-        SearchResult(
-            path="memory/2026/Jun15-Jun21/2026-06-16.md",
-            title="Tooling preferences",
-            snippet="Tom prefers uv.",
-            score=0.82,
-            notebook="memory",
-            date="2026-06-16",
-        ),
-        SearchResult(
-            path="projects/secret.md",
-            title="Secret",
-            snippet="classified",
-            score=0.4,
-            notebook="projects",
-            date=None,
-        ),
-    ]
-
-    class _Stub:
-        def search(self, *a, **k):
-            return list(results)
-
-    monkeypatch.setattr("nb.index.search.get_search", lambda: _Stub())
-
-    # No allowlist: both returned, with citations.
-    out = recall(mcp_ctx, "what tooling does tom prefer")
-    assert '[1] memory/2026-06-16 · "Tooling preferences" (score 0.82)' in out
-    assert "Tom prefers uv." in out
-
-    # With an allowlist, the non-readable notebook is filtered out.
-    mcp_ctx.readable_notebooks = ["memory"]
-    out2 = recall(mcp_ctx, "anything")
-    assert "Tooling preferences" in out2
-    assert "classified" not in out2
-
-
-def test_recall_unknown_scope_rejected(mcp_ctx: MemoryContext) -> None:
-    mcp_ctx.readable_notebooks = ["memory"]
-    out = recall(mcp_ctx, "x", scope="projects")
-    assert "not readable" in out
-
-
-@pytest.mark.vectorized
-@requires_openai_key
-def test_remember_then_recall_roundtrip(mcp_ctx: MemoryContext) -> None:
-    remember(mcp_ctx, "Tom's favourite database for side projects is SQLite.")
-    out = recall(mcp_ctx, "what database does Tom like for side projects")
-    assert "SQLite" in out

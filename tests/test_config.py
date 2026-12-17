@@ -10,13 +10,10 @@ import yaml
 from nb import config as config_module
 from nb.config import (
     Config,
-    EmbeddingsConfig,
     LinkedNoteConfig,
-    LinkedTodoConfig,
     LLMConfig,
     LLMModelConfig,
     NotebookConfig,
-    _parse_embeddings,
     _parse_llm_config,
     _parse_notebooks,
     add_notebook,
@@ -35,44 +32,17 @@ class TestNotebookConfig:
     """Tests for NotebookConfig dataclass."""
 
     def test_internal_notebook(self):
-        nb = NotebookConfig(name="daily", date_based=True)
+        nb = NotebookConfig(name="daily")
 
         assert nb.name == "daily"
-        assert nb.date_based is True
-        assert nb.todo_exclude is False
         assert nb.path is None
         assert nb.is_external is False
 
     def test_external_notebook(self):
-        nb = NotebookConfig(
-            name="obsidian", date_based=False, path=Path("/external/vault")
-        )
+        nb = NotebookConfig(name="obsidian", path=Path("/external/vault"))
 
         assert nb.is_external is True
         assert nb.path == Path("/external/vault")
-
-    def test_todo_exclude(self):
-        nb = NotebookConfig(name="personal", todo_exclude=True)
-
-        assert nb.todo_exclude is True
-
-
-class TestLinkedTodoConfig:
-    """Tests for LinkedTodoConfig dataclass."""
-
-    def test_basic(self):
-        linked = LinkedTodoConfig(path=Path("/project/TODO.md"), alias="project")
-
-        assert linked.path == Path("/project/TODO.md")
-        assert linked.alias == "project"
-        assert linked.sync is True
-
-    def test_no_sync(self):
-        linked = LinkedTodoConfig(
-            path=Path("/project/TODO.md"), alias="project", sync=False
-        )
-
-        assert linked.sync is False
 
 
 class TestLinkedNoteConfig:
@@ -105,34 +75,14 @@ class TestLinkedNoteConfig:
         assert linked.section == "vizier"
 
 
-class TestEmbeddingsConfig:
-    """Tests for EmbeddingsConfig dataclass."""
-
-    def test_defaults(self):
-        cfg = EmbeddingsConfig()
-
-        assert cfg.provider == "ollama"
-        assert cfg.model == "nomic-embed-text"
-        assert cfg.base_url is None
-        assert cfg.api_key is None
-
-    def test_custom(self):
-        cfg = EmbeddingsConfig(
-            provider="openai", model="text-embedding-3-small", api_key="sk-xxx"
-        )
-
-        assert cfg.provider == "openai"
-        assert cfg.api_key == "sk-xxx"
-
-
 class TestLLMModelConfig:
     """Tests for LLMModelConfig dataclass."""
 
     def test_defaults(self):
         cfg = LLMModelConfig()
 
-        assert cfg.smart == "claude-sonnet-4-5"
-        assert cfg.fast == "claude-haiku-4-5"
+        assert cfg.smart == "claude-sonnet-5-5"
+        assert cfg.fast == "claude-haiku-5-5"
 
     def test_custom(self):
         cfg = LLMModelConfig(smart="gpt-4o", fast="gpt-4o-mini")
@@ -147,17 +97,15 @@ class TestLLMConfig:
     def test_defaults(self):
         cfg = LLMConfig()
 
-        assert cfg.provider == "anthropic"
         assert cfg.api_key is None
         assert cfg.base_url is None
-        assert cfg.max_tokens == 4096
-        assert cfg.temperature == 0.7
+        assert cfg.max_tokens == 16000
+        assert cfg.temperature is None
         assert cfg.system_prompt is None
         assert isinstance(cfg.models, LLMModelConfig)
 
     def test_custom(self):
         cfg = LLMConfig(
-            provider="openai",
             api_key="sk-xxx",
             base_url="https://api.example.com",
             max_tokens=8192,
@@ -166,7 +114,6 @@ class TestLLMConfig:
             models=LLMModelConfig(smart="gpt-4o", fast="gpt-4o-mini"),
         )
 
-        assert cfg.provider == "openai"
         assert cfg.api_key == "sk-xxx"
         assert cfg.base_url == "https://api.example.com"
         assert cfg.max_tokens == 8192
@@ -181,19 +128,16 @@ class TestParseLLMConfig:
     def test_none_input(self):
         result = _parse_llm_config(None)
 
-        assert result.provider == "anthropic"
-        assert result.max_tokens == 4096
+        assert result.max_tokens == 16000
 
     def test_custom_config(self):
         data = {
-            "provider": "openai",
             "max_tokens": 8192,
             "temperature": 0.3,
             "models": {"smart": "gpt-4o", "fast": "gpt-4o-mini"},
         }
         result = _parse_llm_config(data)
 
-        assert result.provider == "openai"
         assert result.max_tokens == 8192
         assert result.temperature == 0.3
         assert result.models.smart == "gpt-4o"
@@ -201,15 +145,9 @@ class TestParseLLMConfig:
 
     def test_api_key_from_env(self, monkeypatch):
         monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-from-env")
-        result = _parse_llm_config({"provider": "anthropic"})
+        result = _parse_llm_config({})
 
         assert result.api_key == "test-key-from-env"
-
-    def test_api_key_from_env_openai(self, monkeypatch):
-        monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
-        result = _parse_llm_config({"provider": "openai"})
-
-        assert result.api_key == "openai-test-key"
 
     def test_config_api_key_ignored(self, monkeypatch):
         """API keys in config are ignored - only env vars are used."""
@@ -228,7 +166,7 @@ class TestConfig:
         cfg = Config(
             notes_root=temp_notes_root,
             editor="vim",
-            notebooks=[NotebookConfig(name="daily", date_based=True)],
+            notebooks=[NotebookConfig(name="daily")],
         )
 
         assert cfg.notes_root == temp_notes_root
@@ -239,7 +177,6 @@ class TestConfig:
         nb = temp_config.get_notebook("daily")
         assert nb is not None
         assert nb.name == "daily"
-        assert nb.date_based is True
 
         assert temp_config.get_notebook("nonexistent") is None
 
@@ -247,20 +184,6 @@ class TestConfig:
         names = temp_config.notebook_names()
         assert "daily" in names
         assert "projects" in names
-
-    def test_excluded_notebooks(self, temp_notes_root: Path):
-        cfg = Config(
-            notes_root=temp_notes_root,
-            editor="vim",
-            notebooks=[
-                NotebookConfig(name="daily"),
-                NotebookConfig(name="personal", todo_exclude=True),
-            ],
-        )
-
-        excluded = cfg.excluded_notebooks()
-        assert "personal" in excluded
-        assert "daily" not in excluded
 
     def test_get_notebook_path_internal(self, temp_config: Config):
         path = temp_config.get_notebook_path("daily")
@@ -303,15 +226,6 @@ class TestConfig:
     def test_config_path(self, temp_config: Config):
         assert temp_config.config_path == temp_config.notes_root / ".nb" / "config.yaml"
 
-    def test_vectors_path(self, temp_config: Config):
-        assert temp_config.vectors_path == temp_config.notes_root / ".nb" / "vectors"
-
-    def test_attachments_path(self, temp_config: Config):
-        assert (
-            temp_config.attachments_path
-            == temp_config.notes_root / ".nb" / "attachments"
-        )
-
 
 class TestExpandPath:
     """Tests for expand_path function."""
@@ -335,59 +249,24 @@ class TestParseNotebooks:
         result = _parse_notebooks(data)
 
         assert len(result) == 3
-        # "daily" is date_based by default
-        assert result[0].date_based is True
-        assert result[1].date_based is False
+        assert [nb.name for nb in result][:1] == ["daily"]
 
     def test_dict_format(self):
         data = [
-            {"name": "daily", "date_based": True},
-            {"name": "projects", "date_based": False, "todo_exclude": True},
+            {"name": "daily", "date_based": True},  # legacy key, ignored
+            {"name": "projects", "todo_exclude": True, "sections": ["x"]},  # legacy
         ]
         result = _parse_notebooks(data)
 
         assert len(result) == 2
-        assert result[0].date_based is True
-        assert result[1].todo_exclude is True
+        assert result[0].name == "daily"
+        assert result[1].name == "projects"
 
     def test_external_path(self):
         data = [{"name": "external", "path": "~/external"}]
         result = _parse_notebooks(data)
 
         assert result[0].is_external is True
-
-
-class TestParseEmbeddings:
-    """Tests for _parse_embeddings function."""
-
-    def test_none_input(self):
-        result = _parse_embeddings(None)
-        assert result.provider == "ollama"
-        assert result.model == "nomic-embed-text"
-
-    def test_custom_config(self, monkeypatch):
-        # Clear env var to test that config doesn't use it
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-
-        data = {
-            "provider": "openai",
-            "model": "text-embedding-3-small",
-        }
-        result = _parse_embeddings(data)
-
-        assert result.provider == "openai"
-        assert result.model == "text-embedding-3-small"
-        # API key comes from env var, not config - and we cleared it
-        assert result.api_key is None
-
-    def test_api_key_from_env(self, monkeypatch):
-        """API key is loaded from OPENAI_API_KEY env var for OpenAI provider."""
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-xxx")
-        data = {"provider": "openai"}
-        result = _parse_embeddings(data)
-
-        assert result.provider == "openai"
-        assert result.api_key == "sk-xxx"
 
 
 class TestLoadConfig:
@@ -437,8 +316,8 @@ class TestSaveConfig:
             notes_root=temp_notes_root,
             editor="code",
             notebooks=[
-                NotebookConfig(name="daily", date_based=True),
-                NotebookConfig(name="work", date_based=False, todo_exclude=True),
+                NotebookConfig(name="daily"),
+                NotebookConfig(name="work", color="blue"),
             ],
         )
 
@@ -449,7 +328,7 @@ class TestSaveConfig:
 
         assert loaded.editor == "code"
         assert len(loaded.notebooks) == 2
-        assert loaded.notebooks[1].todo_exclude is True
+        assert loaded.notebooks[1].color == "blue"
 
 
 class TestEnsureDirectories:
@@ -542,10 +421,9 @@ class TestAddNotebook:
     """Tests for add_notebook function."""
 
     def test_add_new_notebook(self, mock_config: Config, temp_notes_root: Path):
-        nb = add_notebook("new-notebook", date_based=True)
+        nb = add_notebook("new-notebook")
 
         assert nb.name == "new-notebook"
-        assert nb.date_based is True
         assert (temp_notes_root / "new-notebook").exists()
 
     def test_add_duplicate_raises(self, mock_config: Config):
@@ -630,32 +508,6 @@ class TestSetConfigValueBooleans:
         with pytest.raises(ValueError, match="Invalid boolean value"):
             set_config_value("todo.auto_complete_children", "trie")
 
-        # date_based accepts mode names as well as booleans, so it has its own message
-        with pytest.raises(ValueError, match="Invalid date mode"):
-            set_config_value("notebook.daily.date_based", "nope")
-
-    def test_date_based_accepts_modes(self, mock_config: Config, temp_notes_root: Path):
-        """date_based accepts none/daily/weekly in addition to booleans."""
-        from nb.config import load_config, set_config_value
-
-        config_path = temp_notes_root / ".nb" / "config.yaml"
-
-        assert set_config_value("notebook.daily.date_based", "weekly") is True
-        cfg = load_config(config_path)
-        assert cfg.get_notebook("daily").date_mode == "weekly"
-
-        assert set_config_value("notebook.daily.date_based", "daily") is True
-        cfg = load_config(config_path)
-        assert cfg.get_notebook("daily").date_mode == "daily"
-
-        assert set_config_value("notebook.daily.date_based", "none") is True
-        cfg = load_config(config_path)
-        assert cfg.get_notebook("daily").date_mode == "none"
-
-        assert set_config_value("notebook.daily.date_based", "true") is True
-        cfg = load_config(config_path)
-        assert cfg.get_notebook("daily").date_mode == "daily"
-
 
 class TestSerializeDataclassFields:
     """Tests for _serialize_dataclass_fields helper function."""
@@ -663,29 +515,19 @@ class TestSerializeDataclassFields:
     def test_basic_serialization(self):
         from nb.config import SearchConfig, _serialize_dataclass_fields
 
-        config = SearchConfig(
-            vector_weight=0.8, score_threshold=0.5, recency_decay_days=60
-        )
+        config = SearchConfig(recency_decay_days=60)
         result = _serialize_dataclass_fields(config)
 
-        assert result == {
-            "vector_weight": 0.8,
-            "score_threshold": 0.5,
-            "recency_decay_days": 60,
-        }
+        assert result == {"recency_decay_days": 60}
 
     def test_excludes_none_by_default(self):
-        from nb.config import EmbeddingsConfig, _serialize_dataclass_fields
+        from nb.config import RecorderConfig, _serialize_dataclass_fields
 
-        config = EmbeddingsConfig(
-            provider="ollama", model="test", base_url=None, api_key=None
-        )
+        config = RecorderConfig(mic_device=None, sample_rate=16000)
         result = _serialize_dataclass_fields(config)
 
-        assert "base_url" not in result
-        assert "api_key" not in result
-        assert result["provider"] == "ollama"
-        assert result["model"] == "test"
+        assert "mic_device" not in result
+        assert result["sample_rate"] == 16000
 
     def test_with_defaults_only_includes_changes(self):
         from nb.config import RecorderConfig, _serialize_dataclass_fields
@@ -738,36 +580,17 @@ class TestLLMConfigGetSet:
     writing to the real user's config file.
     """
 
-    def test_get_llm_provider(self, mock_config: Config):
-        from nb.config import get_config_value
-
-        result = get_config_value("llm.provider")
-        assert result == "anthropic"
-
     def test_get_llm_models_smart(self, mock_config: Config):
         from nb.config import get_config_value
 
         result = get_config_value("llm.models.smart")
-        assert result == "claude-sonnet-4-5"
+        assert result == "claude-sonnet-5-5"
 
     def test_get_llm_models_fast(self, mock_config: Config):
         from nb.config import get_config_value
 
         result = get_config_value("llm.models.fast")
-        assert result == "claude-haiku-4-5"
-
-    def test_set_llm_provider(self, mock_config: Config, temp_notes_root: Path):
-        from nb.config import load_config, set_config_value
-
-        assert set_config_value("llm.provider", "openai") is True
-        cfg = load_config(temp_notes_root / ".nb" / "config.yaml")
-        assert cfg.llm.provider == "openai"
-
-    def test_set_llm_provider_invalid(self, mock_config: Config):
-        from nb.config import set_config_value
-
-        with pytest.raises(ValueError, match="must be one of"):
-            set_config_value("llm.provider", "invalid")
+        assert result == "claude-haiku-5-5"
 
     def test_set_llm_max_tokens(self, mock_config: Config, temp_notes_root: Path):
         from nb.config import load_config, set_config_value
@@ -840,9 +663,8 @@ class TestLLMConfigSaveLoad:
         cfg = Config(
             notes_root=temp_notes_root,
             editor="code",
-            notebooks=[NotebookConfig(name="daily", date_based=True)],
+            notebooks=[NotebookConfig(name="daily")],
             llm=LLMConfig(
-                provider="openai",
                 max_tokens=8192,
                 temperature=0.5,
                 models=LLMModelConfig(smart="gpt-4o", fast="gpt-4o-mini"),
@@ -854,7 +676,6 @@ class TestLLMConfigSaveLoad:
         # Reload and verify
         loaded = load_config(cfg.config_path)
 
-        assert loaded.llm.provider == "openai"
         assert loaded.llm.max_tokens == 8192
         assert loaded.llm.temperature == 0.5
         assert loaded.llm.models.smart == "gpt-4o"

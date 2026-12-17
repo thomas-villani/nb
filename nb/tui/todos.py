@@ -13,6 +13,7 @@ from wijjit.layout.bounds import Bounds
 from nb.config import get_config
 from nb.core.todos import (
     delete_todo_from_file,
+    resolve_due_input,
     set_todo_status_in_file,
     toggle_todo_in_file,
     update_todo_due_date,
@@ -33,6 +34,8 @@ from nb.tui.wijjit_utils import (
     truncate,
 )
 from nb.utils.dates import parse_fuzzy_datetime_future
+
+GENERAL = "General"  # the general list's entry in the Notebooks panel
 
 
 def get_notebooks_with_todos(
@@ -158,14 +161,27 @@ def run_interactive_todos(
 ) -> None:
     """Run the interactive todo manager.
 
+    The Notebooks panel starts on the context notebook (`-n`, else the working
+    directory's) and pins General (the general list) under All. The list is grouped:
+    All shows General then each notebook; a notebook shows its own todos, then each
+    section. `m` moves the selected todo to a notebook[/section], which together with
+    `d` and `x` on General is the triage flow.
+
     Args:
         show_completed: Whether to include completed todos.
         tag: Filter by tag.
-        notebooks: Filter by notebooks (from CLI).
-        exclude_notebooks: Notebooks to exclude.
+        notebooks: Initial notebook (first entry), or ["General"].
+        exclude_notebooks: Notebooks to exclude from All.
 
     """
-    # Initial notebook filter (use CLI filter if provided)
+    from nb.core.todo_scope import (
+        match_destination,
+        plan_groups,
+        todo_file_for,
+        todo_section,
+    )
+    from nb.core.todos import get_inbox_path, move_todo
+
     initial_notebook = notebooks[0] if notebooks and len(notebooks) == 1 else "All"
 
     # Load initial data with filters
@@ -186,16 +202,16 @@ def run_interactive_todos(
     ) -> list[Todo]:
         """Load todos with all filters applied."""
         completed = None if include_completed else False
+        if notebook_filter == GENERAL:
+            return get_sorted_todos(
+                completed=completed, tag=tag_filter, source_path=get_inbox_path()
+            )
         nb_list = (
             [notebook_filter] if notebook_filter and notebook_filter != "All" else None
         )
         note_list = [note_filter] if note_filter and note_filter != "All" else None
 
         # Only exclude note-excluded todos when viewing "All" notebooks/notes.
-        # When a specific notebook or note is selected, show all todos
-        # (including those from excluded notes) since user explicitly navigated there.
-        exclude_excluded = notebook_filter == "All" and note_filter == "All"
-
         # Only apply exclude_notebooks when viewing "All" notebooks.
         # When a specific notebook is selected, don't exclude it even if it's
         # in the exclude list (user explicitly navigated there).
@@ -209,11 +225,12 @@ def run_interactive_todos(
             notebooks=nb_list,
             notes=note_list,
             exclude_notebooks=effective_exclude_notebooks,
-            exclude_note_excluded=exclude_excluded,
         )
 
     def load_notes_for_notebook(notebook_filter: str | None) -> list[dict]:
         """Load notes that have any todos for the selected notebook (for navigation)."""
+        if notebook_filter == GENERAL:
+            return []
         nb = notebook_filter if notebook_filter != "All" else None
         # Show ALL notes with any todos - no exclusions for navigation
         # The exclude_notebooks filter only applies to the todos list
@@ -234,6 +251,7 @@ def run_interactive_todos(
             "notes_with_todos": initial_notes,
             "all_notebooks": initial_notebooks,
             "selected_notebook": initial_notebook,
+            "notebook_filter": initial_notebook,
             "selected_note": "All",
             "selected_tag": tag,
             "show_completed": show_completed,
@@ -298,6 +316,32 @@ def run_interactive_todos(
         dialog.close_callback = close
         return overlay
 
+    def grouped_rows(todos: list[Todo]) -> list[tuple[str, Todo | None]]:
+        """(header, None) and (label, todo) rows in display order for the selection."""
+        selected = app.state.get("selected_notebook", "All")
+        if selected == GENERAL or app.state.get("selected_note", "All") != "All":
+            return [("", t) for t in todos]
+        if selected == "All":
+            groups = [
+                (g.title, g.todos)
+                for g in plan_groups(todos, None, all_notebooks=True)[0]
+            ]
+        else:
+            by_section: dict[str | None, list[Todo]] = {}
+            for t in todos:
+                by_section.setdefault(todo_section(t), []).append(t)
+            order = sorted(by_section, key=lambda sec: (sec is not None, sec or ""))
+            groups = [
+                (f"{selected}/{sec}" if sec else selected, by_section[sec])
+                for sec in order
+            ]
+        rows: list[tuple[str, Todo | None]] = []
+        for title, items in groups:
+            if items:
+                rows.append((f"── {title} ({len(items)}) ──", None))
+                rows.extend(("", t) for t in items)
+        return rows
+
     # --- Main View ---
 
     @app.view("main", default=True)
@@ -314,7 +358,10 @@ def run_interactive_todos(
             edit_content = app.state.get("edit_content", "")
 
             # Build notebook options (filter out any empty names)
-            notebook_options = [{"value": "All", "label": "All"}]
+            notebook_options = [
+                {"value": "All", "label": "All"},
+                {"value": GENERAL, "label": GENERAL},
+            ]
             for nb in all_notebooks:
                 if nb:  # Skip empty notebook names
                     notebook_options.append({"value": nb, "label": nb})
@@ -333,9 +380,12 @@ def run_interactive_todos(
             source_width = 15
             todo_options = []
 
-            for todo in todos:
+            for i, (header, todo) in enumerate(grouped_rows(todos)):
+                if todo is None:
+                    todo_options.append({"value": f"_hdr{i}", "label": header})
+                    continue
                 due_str, _due_style = format_due_date_review(todo)
-                source_str = format_todo_source(todo)
+                source_str = format_todo_source(todo, with_notebook=False)
 
                 # Checkbox marker
                 if todo.completed:
@@ -419,7 +469,7 @@ def run_interactive_todos(
     {% endif %}
 
     {# Help bar #}
-    {% text dim=true %}[d]one [s]tart [t]omorrow [c]ustom [a]dd [e]dit [x]del ta[g] [q]uit{% endtext %}
+    {% text dim=true %}[d]one [s]tart [t]omorrow [c]ustom [m]ove [a]dd [e]dit [x]del ta[g] [q]uit{% endtext %}
 
   {% endvstack %}
 {% endframe %}
@@ -634,6 +684,55 @@ def run_interactive_todos(
         )
         show_centered_dialog(dialog, 50, 11)
 
+    # --- Move (triage) ---
+
+    @app.on_key("m")
+    def move_selected(event):
+        """Move the selected todo to a notebook or notebook/section's todo file."""
+        if app.state.get("edit_mode"):
+            return
+
+        todo = get_selected_todo()
+        if not todo:
+            app.state["message"] = "Select a todo first"
+            return
+
+        def on_submit(text: str):
+            if not text.strip():
+                app.state["message"] = "No destination entered"
+                return
+            dest = match_destination(text.strip())
+            if dest is None:
+                app.state["message"] = f"No single notebook matches '{text.strip()}'"
+                return
+            notebook, section = dest
+            try:
+                move_todo(todo.id, todo_file_for(notebook, section))
+            except (ValueError, PermissionError) as e:
+                app.state["message"] = f"Error: {e}"
+                return
+            label = f"{notebook}/{section}" if section else notebook
+            app.state["message"] = f"Moved to {label}: {todo.content[:30]}"
+            refresh_notebooks()
+            refresh_todos()
+
+        def on_cancel():
+            app.state["message"] = "Move cancelled"
+
+        dialog = TextInputDialog(
+            title="Move Todo",
+            prompt=f"Move: {truncate(todo.content, 40)}",
+            placeholder="notebook or notebook/section",
+            on_submit=on_submit,
+            on_cancel=on_cancel,
+            submit_label="Move",
+            cancel_label="Cancel",
+            width=60,
+            height=12,
+            input_width=40,
+        )
+        show_centered_dialog(dialog, 60, 12)
+
     # --- Add Todo ---
 
     @app.on_key("a")
@@ -643,28 +742,19 @@ def run_interactive_todos(
             return
 
         selected_note = app.state.get("selected_note", "All")
+        selected_nb = app.state.get("selected_notebook", "All")
 
         if selected_note != "All":
-            # Add to selected note
             show_add_todo_dialog(Path(selected_note))
+        elif selected_nb in ("All", GENERAL):
+            inbox = get_inbox_path()
+            if not inbox.exists():
+                inbox.write_text("# Todo\n\n", encoding="utf-8")
+            show_add_todo_dialog(inbox, label=GENERAL)
         else:
-            # Default to today's daily note
-            daily_note = get_or_create_today_note()
-            if daily_note:
-                show_add_todo_dialog(daily_note)
-            else:
-                app.state["message"] = "Could not find or create daily note"
+            show_add_todo_dialog(todo_file_for(selected_nb, None), label=selected_nb)
 
-    def get_or_create_today_note() -> Path | None:
-        """Get or create today's daily note."""
-        from nb.core.notes import ensure_daily_note
-
-        try:
-            return ensure_daily_note(date.today())
-        except Exception:
-            return None
-
-    def show_add_todo_dialog(note_path: Path):
+    def show_add_todo_dialog(note_path: Path, label: str | None = None):
         """Show dialog to add a new todo to a note."""
 
         def on_submit(todo_text: str):
@@ -673,12 +763,14 @@ def run_interactive_todos(
                 return
 
             try:
+                from nb.index.scanner import index_todos_from_file
+
                 # Read current content
                 content = note_path.read_text(encoding="utf-8")
                 lines = content.split("\n")
 
                 # Find a good place to add the todo (after existing todos or at end)
-                todo_line = f"- [ ] {todo_text.strip()}"
+                todo_line = f"- [ ] {resolve_due_input(todo_text.strip())}"
                 insert_idx = len(lines)
 
                 # Look for existing todo section
@@ -707,6 +799,7 @@ def run_interactive_todos(
                 # Insert the new todo
                 lines.insert(insert_idx, todo_line)
                 note_path.write_text("\n".join(lines), encoding="utf-8")
+                index_todos_from_file(note_path)
 
                 app.state["message"] = f"Added: {todo_text[:40]}"
                 refresh_todos()
@@ -719,7 +812,7 @@ def run_interactive_todos(
 
         dialog = TextInputDialog(
             title="Add Todo",
-            prompt=f"Add to: {note_path.stem}",
+            prompt=f"Add to: {label or note_path.stem}",
             placeholder="Enter todo text...",
             on_submit=on_submit,
             on_cancel=on_cancel,

@@ -448,7 +448,8 @@ def save_clipped_note(
 
     Args:
         clipped: The clipped content to save
-        notebook: Notebook to create new note in (if target_note not specified)
+        notebook: Notebook (or notebook/section) to create a new note in, if
+            target_note is not given; neither means today's daily
         target_note: Existing note to append to (absolute path)
         extra_tags: Additional tags to include
         raindrop_note: Optional note from Raindrop to include
@@ -456,7 +457,6 @@ def save_clipped_note(
     Returns:
         Path to the created/modified note
     """
-    from nb.core.notebooks import is_notebook_date_based
     from nb.core.notes import ensure_daily_note
 
     config = get_config()
@@ -490,18 +490,15 @@ def save_clipped_note(
         return target_note
 
     elif notebook:
-        # Create new note in specified notebook
-        # Generate filename from title
-        slug = slugify(clipped.title)
-        if is_notebook_date_based(notebook):
-            # For date-based notebooks, include date prefix
-            date_prefix = clipped.fetched_at.strftime("%Y-%m-%d")
-            filename = f"{date_prefix}-{slug}"
-        else:
-            filename = slug
+        # Create a new note in the notebook (or its section folder)
+        from nb.core.context import split_notebook_ref
 
-        note_path = Path(notebook) / f"{filename}.md"
-        full_path = config.notes_root / note_path
+        name, section = split_notebook_ref(notebook)
+        folder = config.notebook_dir(name)
+        if section:
+            folder = folder / section
+        note_path = Path(notebook) / f"{slugify(clipped.title)}.md"
+        full_path = folder / note_path.name
 
         # Check if note already exists
         if full_path.exists():

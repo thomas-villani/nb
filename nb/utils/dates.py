@@ -35,8 +35,11 @@ NAMED_DATES: dict[str, Callable[[], date]] = {
 }
 
 
-def parse_fuzzy_date(text: str) -> date | None:
+def parse_fuzzy_date(text: str, fuzzy: bool = True) -> date | None:
     """Parse a fuzzy date expression into a date object.
+
+    With fuzzy=False, free text is accepted only when all of it is a date
+    ("nov 20" yes, "meeting 3" no).
 
     Supports:
     - Named dates: "today", "yesterday", "tomorrow"
@@ -97,7 +100,7 @@ def parse_fuzzy_date(text: str) -> date | None:
 
     # Try dateutil parser for everything else
     try:
-        parsed = dateutil_parser.parse(text, fuzzy=True, dayfirst=False)
+        parsed = dateutil_parser.parse(text, fuzzy=fuzzy, dayfirst=False)
         return parsed.date()
     except (ValueError, TypeError):
         pass
@@ -158,14 +161,15 @@ def parse_fuzzy_date_future(text: str) -> date | None:
     if next_match:
         weekday_name = next_match.group(1)
         if weekday_name in WEEKDAYS:
+            # Strictly after today: "next monday" said on a Monday is a week out
             weekday = WEEKDAYS[weekday_name]
-            return date.today() + relativedelta(weekday=weekday(+1))
+            return date.today() + timedelta(days=1) + relativedelta(weekday=weekday(+1))
 
     if last_match:
         weekday_name = last_match.group(1)
         if weekday_name in WEEKDAYS:
             weekday = WEEKDAYS[weekday_name]
-            return date.today() + relativedelta(weekday=weekday(-1))
+            return date.today() - timedelta(days=1) + relativedelta(weekday=weekday(-1))
 
     # Plain weekday name - means NEXT occurrence (future-oriented for due dates)
     if text in WEEKDAYS:
@@ -194,59 +198,6 @@ def parse_fuzzy_date_future(text: str) -> date | None:
 def is_clear_date_keyword(text: str) -> bool:
     """Check if the text is a keyword that means 'clear/remove the due date'."""
     return text.strip().lower() in CLEAR_DATE_KEYWORDS
-
-
-# Keywords that are relative dates (should be auto-replaced with actual dates)
-RELATIVE_DATE_KEYWORDS = {
-    "today",
-    "yesterday",
-    "tomorrow",
-    "next week",
-    "last week",
-}
-
-
-def is_relative_date(text: str) -> bool:
-    """Check if the text is a relative date that should be auto-replaced.
-
-    Returns True for:
-    - Named dates: "today", "yesterday", "tomorrow"
-    - Relative: "next week", "last week"
-    - Weekday names: "friday", "next friday", "last monday"
-    - Any of the above with an optional time suffix
-    """
-    if not text:
-        return False
-
-    text = text.strip().lower()
-
-    # Check for time suffix and strip it
-    # Patterns like "today 14:30", "tomorrow 2pm", "friday 9am"
-    time_pattern = re.compile(r"\s+\d{1,2}(:\d{2})?\s*(am|pm)?$", re.IGNORECASE)
-    text_without_time = time_pattern.sub("", text).strip()
-
-    # Check named dates
-    if text_without_time in RELATIVE_DATE_KEYWORDS:
-        return True
-
-    # Check weekday patterns
-    if text_without_time in WEEKDAYS:
-        return True
-
-    # Check "next <weekday>" or "last <weekday>"
-    next_match = re.match(r"^next\s+(\w+)$", text_without_time)
-    if next_match and next_match.group(1) in WEEKDAYS:
-        return True
-
-    last_match = re.match(r"^last\s+(\w+)$", text_without_time)
-    if last_match and last_match.group(1) in WEEKDAYS:
-        return True
-
-    # Check for "+N" pattern (N days from now)
-    if re.match(r"^\+\d+$", text_without_time):
-        return True
-
-    return False
 
 
 def parse_time_suffix(text: str) -> tuple[str, time | None]:
@@ -297,35 +248,6 @@ def parse_time_suffix(text: str) -> tuple[str, time | None]:
                 pass
 
     return text, None
-
-
-def parse_fuzzy_datetime(text: str) -> datetime | None:
-    """Parse a fuzzy date expression into a datetime object.
-
-    Like parse_fuzzy_date but returns datetime and supports time suffixes.
-
-    Supports:
-    - All formats from parse_fuzzy_date
-    - Time suffixes: "today 14:30", "friday 2pm", "2025-12-01 09:00"
-
-    Returns datetime with time if specified, or datetime at midnight (00:00:00) if not.
-    Returns None if parsing fails.
-    """
-    if not text:
-        return None
-
-    # Extract time suffix if present
-    date_part, time_value = parse_time_suffix(text)
-
-    # Parse the date part
-    parsed_date = parse_fuzzy_date(date_part)
-    if parsed_date is None:
-        return None
-
-    # Combine date with time (default to midnight)
-    if time_value is None:
-        time_value = time.min
-    return datetime.combine(parsed_date, time_value)
 
 
 def parse_fuzzy_datetime_future(text: str) -> datetime | None:
@@ -475,57 +397,6 @@ def get_week_range(
 
     end = start + timedelta(days=6)
     return start, end
-
-
-def get_week_folder_name(
-    dt: date | None = None, week_start_day: str | None = None
-) -> str:
-    """Get the week folder name for a date (e.g., 'Nov25-Dec01').
-
-    Uses configured week start day (Monday or Sunday).
-    """
-    if dt is None:
-        dt = date.today()
-    start, end = get_week_range(dt, week_start_day)
-    # Format: Nov25-Dec01
-    return f"{start.strftime('%b%d')}-{end.strftime('%b%d')}"
-
-
-def parse_week_folder_name(folder_name: str, year: int) -> tuple[date, date] | None:
-    """Parse a week folder name back to start and end dates.
-
-    Args:
-        folder_name: e.g., 'Nov25-Dec01'
-        year: The year (from parent folder)
-
-    Returns:
-        Tuple of (start_date, end_date) or None if parsing fails.
-
-    """
-    match = re.match(r"^([A-Za-z]{3})(\d{1,2})-([A-Za-z]{3})(\d{1,2})$", folder_name)
-    if not match:
-        return None
-
-    start_month_str, start_day_str, end_month_str, end_day_str = match.groups()
-
-    try:
-        # Parse start date
-        start_date = dateutil_parser.parse(
-            f"{start_month_str} {start_day_str} {year}"
-        ).date()
-
-        # Parse end date - might be in next year if week crosses year boundary
-        end_date = dateutil_parser.parse(f"{end_month_str} {end_day_str} {year}").date()
-
-        # If end is before start, it crosses year boundary
-        if end_date < start_date:
-            end_date = dateutil_parser.parse(
-                f"{end_month_str} {end_day_str} {year + 1}"
-            ).date()
-
-        return start_date, end_date
-    except (ValueError, TypeError):
-        return None
 
 
 def get_weeks_ago(n: int) -> tuple[date, date]:

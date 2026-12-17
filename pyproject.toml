@@ -5,16 +5,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["nb"]
 
-[tool.hatch.build.targets.sdist.force-include]
-"docs/build/html" = "docs/build/html"
-
-[tool.hatch.build.targets.wheel.force-include]
-"docs/build/html" = "nb/_docs/"
-
 [project]
 name = "nb-cli"
-version = "0.8.2"
-description = "Add your description here"
+version = "1.0.0rc4"
+description = "Plain-text notes and todos from the terminal, scoped to the project you're in"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
@@ -22,23 +16,18 @@ dependencies = [
     "pyyaml>=6.0",
     "python-dateutil>=2.8", # fuzzy date parsing
     "python-frontmatter>=1.0", # yaml frontmatter
-    "rich>=13.0", # pretty printing in CLI
-    "localvectordb",
-    "psutil>=7.1.3",
-    "httpx>=0.27.0", # web clipping
-    "fastapi>=0.115.0", # web viewer backend
-    "uvicorn>=0.30.0", # ASGI server for the web viewer
-    "all2md[all,ocr,pdf_layout]>=1.4.0",
+    "rich>=15.0", # pretty printing in CLI (all2md's terminal viewer needs 15)
+    "httpx>=0.27.0", # web clipping, Raindrop, Anthropic API
+    "all2md[all,ocr,pdf_layout,tui]>=1.19.0",
     "pyperclip>=1.11.0",
-    "wijjit",
-    "gitpython>=3.1.0",  # Git integration for version control
+    "wijjit>=0.1.3",
     "python-dotenv>=1.0.0",  # Load API keys from .env file
+    "pathspec>=0.12.1",
 ]
 
 [project.scripts]
 nb = "nb.cli:main"
 nbt = "nb.cli:main_todo"
-nb-daemon = "nb.daemon:main"
 nb-mcp = "nb.mcp.server:main"
 
 [project.optional-dependencies]
@@ -52,14 +41,11 @@ recorder = [
     # Stereo Mix, which only taps the onboard chip. See nb/recorder/audio.py.
     "soundcard>=0.4.2; sys_platform == 'win32'",
 ]
-calendar = [
-    "pywin32>=306; sys_platform == 'win32'",
-]
-daemon = [
-    "watchdog>=4.0.0",
-]
 mcp = [
-    "fastmcp>=2.0.0",
+    "fastmcp>=3.4.10",
+]
+phone = [
+    "segno>=1.6",  # QR code for `nb phone link`
 ]
 quickcapture = [
     "pystray>=0.19.0; sys_platform == 'win32'",
@@ -71,11 +57,10 @@ all = [
     "numpy>=2.4.6",
     "deepgram-sdk>=3.0.0",
     "soundcard>=0.4.2; sys_platform == 'win32'",
-    "pywin32>=306; sys_platform == 'win32'",
-    "watchdog>=4.0.0",
-    "fastmcp>=2.0.0",
+    "fastmcp>=3.4.10",
     "pystray>=0.19.0; sys_platform == 'win32'",
     "Pillow>=10.0.0; sys_platform == 'win32'",
+    "segno>=1.6",
 ]
 dev = [
     "pytest>=7.0",
@@ -89,8 +74,9 @@ dev = [
     "types-pyperclip>=1.9.0.20250801"
 ]
 docs = [
-    "sphinx>=7.0",
-    "sphinx-rtd-theme>=2.0"
+    # A site from nb/docs (`mkdocs serve`); `nb help` reads the same pages in the terminal
+    "mkdocs>=1.6",
+    "mkdocs-material>=9.5",
 ]
 
 
@@ -103,7 +89,6 @@ addopts = "-v --tb=short"
 filterwarnings = ["ignore::DeprecationWarning"]
 markers = [
     "contract: tests requiring real API keys (run with pytest -m contract)",
-    "vectorized: tests requiring vector indexing and embeddings API",
     "slow: slow-running tests",
 ]
 
@@ -118,15 +103,11 @@ exclude_lines = [
     "raise NotImplementedError",
 ]
 
-[tool.uv.sources]
-localvectordb = { path = "wheels/localvectordb-0.1.0rc1-py3-none-any.whl" }
-wijjit = { path = "wheels/wijjit-0.1.0a0-py3-none-any.whl" }
-
 
 [tool.bumpversion]
-current_version = "0.8.2"
-parse = "(?P<major>\\d+)\\.(?P<minor>\\d+)\\.(?P<patch>\\d+)"
-serialize = ["{major}.{minor}.{patch}"]
+current_version = "1.0.0rc4"
+parse = "(?P<major>\\d+)\\.(?P<minor>\\d+)\\.(?P<patch>\\d+)(rc(?P<rc>\\d+))?"
+serialize = ["{major}.{minor}.{patch}rc{rc}", "{major}.{minor}.{patch}"]
 commit = true
 tag = true
 tag_name = "v{new_version}"
@@ -143,10 +124,6 @@ search = '__version__ = "{current_version}"'
 replace = '__version__ = "{new_version}"'
 
 
-[[tool.bumpversion.files]]
-filename = "docs/source/conf.py"
-search = 'release = "{current_version}"'
-replace = 'release = "{new_version}"'
 
 
 [tool.mypy]
@@ -159,8 +136,6 @@ module = [
     "sounddevice",
     "soundfile",
     "soundcard",
-    "git",
-    "git.*",
     "win32com",
     "win32com.*",
     "pywintypes",

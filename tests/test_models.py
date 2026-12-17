@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from pathlib import Path
 
-from nb.models import Attachment, Note, Priority, Todo, TodoSource, TodoStatus
+from nb.models import Note, Priority, Todo, TodoSource, TodoStatus
 
 
 class TestPriority:
@@ -30,42 +30,6 @@ class TestPriority:
         # Lower value = higher priority
         assert Priority.HIGH.value < Priority.MEDIUM.value
         assert Priority.MEDIUM.value < Priority.LOW.value
-
-
-class TestAttachment:
-    """Tests for Attachment dataclass."""
-
-    def test_file_attachment(self):
-        attachment = Attachment(
-            id="abc123",
-            type="file",
-            path="/path/to/file.pdf",
-            title="Design Doc",
-            added_date=date(2025, 11, 26),
-            copied=True,
-        )
-
-        assert attachment.id == "abc123"
-        assert attachment.type == "file"
-        assert attachment.path == "/path/to/file.pdf"
-        assert attachment.title == "Design Doc"
-        assert attachment.added_date == date(2025, 11, 26)
-        assert attachment.copied is True
-
-    def test_url_attachment(self):
-        attachment = Attachment(id="def456", type="url", path="https://example.com/doc")
-
-        assert attachment.type == "url"
-        assert attachment.title is None
-        assert attachment.added_date is None
-        assert attachment.copied is False
-
-    def test_conversation_attachment(self):
-        attachment = Attachment(
-            id="ghi789", type="conversation", path="snippet content here"
-        )
-
-        assert attachment.type == "conversation"
 
 
 class TestNote:
@@ -98,22 +62,8 @@ class TestNote:
         assert note.id == "def12345"
         assert note.tags == []
         assert note.links == []
-        assert note.attachments == []
         assert note.notebook == ""
         assert note.content_hash == ""
-
-    def test_with_attachments(self):
-        attachment = Attachment(id="a1", type="file", path="doc.pdf")
-        note = Note(
-            id="ghi12345",
-            path=Path("note.md"),
-            title="Note with Attachments",
-            date=date(2025, 11, 26),
-            attachments=[attachment],
-        )
-
-        assert len(note.attachments) == 1
-        assert note.attachments[0].id == "a1"
 
 
 class TestTodoSource:

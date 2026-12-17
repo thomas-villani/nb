@@ -67,6 +67,9 @@ class RaindropItem:
         )
 
 
+PAGE_SIZE = 50  # Raindrop's maximum per page
+
+
 class RaindropClient:
     """Client for interacting with the Raindrop.io API."""
 
@@ -311,28 +314,32 @@ class RaindropClient:
         return None
 
 
+def list_pending_items(
+    client: RaindropClient, collection: str, limit: int | None = None
+) -> tuple[list[RaindropItem], int]:
+    """COLLECTION's items not yet clipped or cleared (up to LIMIT; None = all), and how
+    many handled ones were passed over. Pages on, since handled items can stay in the
+    collection and would otherwise hide pending ones behind them."""
+    pending: list[RaindropItem] = []
+    handled = 0
+    page = 0
+    while True:
+        items = client.list_items(
+            collection_name=collection, limit=PAGE_SIZE, page=page
+        )
+        for item in items:
+            if is_item_clipped(item.id):
+                handled += 1
+                continue
+            pending.append(item)
+            if limit is not None and len(pending) >= limit:
+                return pending, handled
+        if len(items) < PAGE_SIZE:
+            return pending, handled
+        page += 1
+
+
 # Convenience functions using default client
-def list_inbox_items(
-    collection: str | None = None,
-    limit: int = 50,
-) -> list[RaindropItem]:
-    """List items from the configured inbox collection.
-
-    Args:
-        collection: Collection name (defaults to config inbox.raindrop.collection)
-        limit: Maximum items to return
-
-    Returns:
-        List of RaindropItem objects
-    """
-    config = get_config()
-    if collection is None:
-        collection = config.inbox.raindrop.collection
-
-    client = RaindropClient()
-    return client.list_items(collection_name=collection, limit=limit)
-
-
 def archive_item(item_id: int) -> bool:
     """Archive an item in Raindrop.
 
@@ -368,7 +375,7 @@ def _get_db():
 
 
 def is_item_clipped(item_id: int | str, source: str = "raindrop") -> bool:
-    """Check if an item has already been clipped.
+    """Check if an item has already been clipped (or cleared with `nb inbox clear`).
 
     Args:
         item_id: External service item ID
@@ -414,6 +421,7 @@ def record_clipped_item(
     source: str = "raindrop",
     archived: bool = False,
     skipped: bool = False,
+    cleared: bool = False,
     raindrop_tags: list[str] | None = None,
     raindrop_note: str | None = None,
     collection_name: str | None = None,
@@ -428,6 +436,7 @@ def record_clipped_item(
         source: Source service name
         archived: Whether the item was archived in the source service
         skipped: Whether the item was skipped
+        cleared: Skipped for good: no longer pending (a plain skip comes back)
         raindrop_tags: Original tags from Raindrop (for sync detection)
         raindrop_note: Original note from Raindrop (for sync detection)
         collection_name: Source collection name
@@ -450,10 +459,10 @@ def record_clipped_item(
                 source,
                 url,
                 title,
-                now if not skipped else None,
+                now if cleared or not skipped else None,
                 note_path,
                 1 if archived else 0,
-                1 if skipped else 0,
+                1 if skipped or cleared else 0,
                 now,
                 json.dumps(raindrop_tags) if raindrop_tags else None,
                 raindrop_note,
@@ -506,7 +515,7 @@ def get_duplicate_warning(url: str, source: str = "raindrop") -> str | None:
     db = _get_db()
     row = db.fetchone(
         """SELECT title, note_path, clipped_at FROM inbox_items
-           WHERE url = ? AND source = ? AND clipped_at IS NOT NULL""",
+           WHERE url = ? AND source = ? AND clipped_at IS NOT NULL AND skipped = 0""",
         (url, source),
     )
     if row:

@@ -19,8 +19,7 @@ from nb.cli.completion import (
     complete_tag,
     complete_view,
 )
-from nb.config import Config, EmbeddingsConfig, NotebookConfig, TodoViewConfig
-from nb.index import scanner as scanner_module
+from nb.config import Config, NotebookConfig, TodoViewConfig
 from nb.index.db import reset_db
 from nb.index.search import reset_search
 
@@ -43,16 +42,15 @@ def completion_config(tmp_path: Path):
         notes_root=notes_root,
         editor="echo",
         notebooks=[
-            NotebookConfig(name="daily", date_based=True),
-            NotebookConfig(name="projects", date_based=False),
-            NotebookConfig(name="work", date_based=False),
-            NotebookConfig(name="personal", date_based=False),
+            NotebookConfig(name="daily"),
+            NotebookConfig(name="projects"),
+            NotebookConfig(name="work"),
+            NotebookConfig(name="personal"),
         ],
         todo_views=[
             TodoViewConfig(name="work-focus", filters={"notebooks": ["work"]}),
             TodoViewConfig(name="high-priority", filters={"priority": 1}),
         ],
-        embeddings=EmbeddingsConfig(),
         date_format="%Y-%m-%d",
         time_format="%H:%M",
     )
@@ -62,13 +60,8 @@ def completion_config(tmp_path: Path):
         if not nb.is_external:
             (notes_root / nb.name).mkdir(exist_ok=True)
 
-    # Disable vector indexing for tests
-    scanner_module.ENABLE_VECTOR_INDEXING = False
-
     yield cfg
 
-    # Cleanup - IMPORTANT: restore ENABLE_VECTOR_INDEXING to avoid affecting other tests/processes
-    scanner_module.ENABLE_VECTOR_INDEXING = True
     reset_search()  # Must reset before config to avoid stale references
     config_module.reset_config()
     reset_db()
@@ -86,7 +79,10 @@ def mock_completion_config(completion_config: Config, monkeypatch: pytest.Monkey
     config_module.reset_config()
     reset_db()
     monkeypatch.setattr(config_module, "_config", completion_config)
-    monkeypatch.setattr(config_module, "get_config", lambda: completion_config)
+    monkeypatch.setattr(config_module, "_config", completion_config)
+    # Patch load_config, not get_config: modules imported mid-test would
+    # capture a get_config lambda and keep it after the test ends.
+    monkeypatch.setattr(config_module, "load_config", lambda *a, **k: completion_config)
     monkeypatch.setattr(cli_utils_module, "get_config", lambda: completion_config)
     return completion_config
 
@@ -329,20 +325,6 @@ class TestNoteRefCompleter:
         values = [c.value for c in completions]
         assert "beta" in values
         assert "gamma" not in values
-
-    def test_alias_completion_and_roundtrip(self, mock_cli_config, indexed_note):
-        """Aliases are completed and round-trip through resolve_note_ref."""
-        from nb.cli.utils import resolve_note_ref
-        from nb.core.aliases import add_note_alias
-
-        path = indexed_note("projects", "alpha.md", "# Alpha")
-        add_note_alias("myalias", path)
-        completions = complete_note_ref(None, None, "my")
-        values = [c.value for c in completions]
-        assert "myalias" in values
-        resolved = resolve_note_ref("myalias")
-        assert resolved is not None
-        assert resolved.resolve() == path.resolve()
 
     def test_note_value_roundtrips(self, mock_cli_config, indexed_note):
         """A returned note value resolves back to the note path."""

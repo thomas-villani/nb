@@ -9,11 +9,12 @@ from nb.models import Todo
 from nb.utils.dates import get_week_range
 
 
-def format_todo_source(todo: Todo) -> str:
+def format_todo_source(todo: Todo, with_notebook: bool = True) -> str:
     """Format the source of a todo for display.
 
     Args:
         todo: The todo item.
+        with_notebook: Prefix the notebook name (off where rows are grouped by it).
 
     Returns:
         Formatted source string (e.g., "@alias", "inbox", "notebook/filename").
@@ -28,6 +29,10 @@ def format_todo_source(todo: Todo) -> str:
         return "inbox"
     else:
         config = get_config()
+        owner = config.notebook_for_path(todo.source.path)
+        if owner is not None:
+            rel = owner[1].with_suffix("").as_posix()
+            return f"{owner[0].name}/{rel}" if with_notebook else rel
         try:
             rel_path = todo.source.path.relative_to(config.notes_root)
             if len(rel_path.parts) > 1:

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from pathlib import Path
+from typing import Literal
 
 import click
 
@@ -12,7 +13,6 @@ from nb.cli.utils import (
     find_todo,
     get_clipboard_content,
     get_display_path,
-    get_notebook_display_info,
     get_stdin_content,
     resolve_note_ref,
 )
@@ -26,16 +26,14 @@ from nb.core.todos import (
 from nb.index.scanner import index_all_notes
 from nb.index.todos_repo import (
     get_todo_children,
-    query_todos,
     update_todo_completion,
     update_todo_status,
 )
 from nb.models import TodoStatus
-from nb.utils.dates import get_week_range
 from nb.utils.editor import open_in_editor
 
 # Import from submodules
-from .display import _list_todos
+from .display import TodoFilters, _list_scoped, _list_todos
 from .formatters import TODO_ID_DISPLAY_LEN
 from .views import (
     _create_todo_view,
@@ -57,16 +55,6 @@ def register_todo_commands(cli: click.Group) -> None:
 @click.option("--week", "-W", is_flag=True, help="Show only todos due this week")
 @click.option("--overdue", is_flag=True, help="Show only overdue todos")
 @click.option("--priority", "-p", type=int, help="Filter by priority (1, 2, or 3)")
-@click.option(
-    "--owner",
-    "-O",
-    help="Filter by owner/assignee handle (from @owner(handle))",
-)
-@click.option(
-    "--mine",
-    is_flag=True,
-    help="Show only todos assigned to you (your configured handle)",
-)
 @click.option("--tag", "-t", help="Filter by tag", shell_complete=complete_tag)
 @click.option(
     "--exclude-tag",
@@ -133,17 +121,37 @@ def register_todo_commands(cli: click.Group) -> None:
     "-a",
     "show_all",
     is_flag=True,
-    help="Include todos from all sources (even excluded notebooks)",
+    help="Every notebook, each in its own group",
+)
+@click.option(
+    "--expand",
+    "-e",
+    is_flag=True,
+    help="Expand the other sections of the notebook (collapsed to counts by default)",
+)
+@click.option(
+    "--general",
+    "-g",
+    "general_only",
+    is_flag=True,
+    help="Only the general list (notes_root/todo.md)",
+)
+@click.option(
+    "--files",
+    "-F",
+    "by_file",
+    is_flag=True,
+    help="Simple view: each source file with its todos, no due-date groups or columns",
 )
 @click.option("--include-completed", "-c", is_flag=True, help="Include completed todos")
 @click.option("-i", "--interactive", is_flag=True, help="Open interactive todo viewer")
 @click.option("--limit", "-l", type=int, help="Limit the number of todos displayed")
 @click.option("--offset", "-o", type=int, default=0, help="Skip the first N todos")
 @click.option(
-    "--expand",
-    "-x",
+    "--wide",
+    "-w",
     is_flag=True,
-    help="Expanded view: show more content (up to 80 chars), hide source/due as needed",
+    help="Wide view: show more content (up to 80 chars), hide source/due as needed",
 )
 @click.option(
     "--kanban",
@@ -173,8 +181,6 @@ def todo(
     week: bool,
     overdue: bool,
     priority: int | None,
-    owner: str | None,
-    mine: bool,
     tag: str | None,
     exclude_tag: tuple[str, ...],
     notebook: tuple[str, ...],
@@ -191,57 +197,72 @@ def todo(
     focus: bool,
     sort_by: str | None,
     show_all: bool,
+    expand: bool,
+    general_only: bool,
+    by_file: bool,
     include_completed: bool,
     interactive: bool,
     limit: int | None,
     offset: int,
-    expand: bool,
+    wide: bool,
     kanban: bool,
     board: str,
     copy_to_clip: bool,
 ) -> None:
     """Manage todos.
 
-    Run 'nb todo' without a subcommand to list todos grouped by status and due date:
-    OVERDUE, IN PROGRESS, DUE TODAY, DUE TOMORROW, DUE THIS WEEK, DUE NEXT WEEK, DUE LATER, NO DUE DATE.
+    'nb todo' lists open todos for where you are, each group split by due date
+    (OVERDUE, IN PROGRESS, DUE TODAY, ... NO DUE DATE):
 
-    Todos can be marked in-progress with 'nb todo start <ID>' which changes
-    the marker from [ ] to [^] in the source file.
+    \b
+      General         the general list (notes_root/todo.md), first
+      <notebook>      the current directory's notebook, or its section; the
+                      notebook's other sections are collapsed to counts (-e)
+
+    Outside any notebook it shows the default notebook and counts for the rest.
+    -n picks the notebook (or notebook/section) and shows only that, without
+    General; -g shows only General; --all shows every notebook.
+    Filters (-t, -p, --today, ...) apply within the scope.
 
     \b
     Examples:
-      nb todo                 List all open todos
+      nb todo                 Todos for the current directory's notebook
+      nb todo -e              ... with the other sections expanded
+      nb todo --all           Every notebook
+      nb todo -n work         The 'work' notebook
+      nb todo -n work/clients A section of it
+      nb todo -g              Only the general list
+      nb todo -F              Simple view: todos listed under their files
       nb todo -f              Focus mode (hide later/no-date sections)
-      nb todo -t work         Show only todos tagged #work
+      nb todo -t work         Only todos tagged #work
       nb todo -xt waiting     Exclude todos tagged #waiting
-      nb todo -p 1            Show only high priority todos
-      nb todo --mine          Show todos assigned to you (@owner)
-      nb todo -O federico     Show todos owned by 'federico'
-      nb todo -n daily        Show todos from 'daily' notebook only
-      nb todo -n daily -n work  Filter by multiple notebooks
-      nb todo --note myproject  Filter by specific note
-      nb todo --note nbtodo     Filter by linked note alias
-      nb todo --note a --note b  Filter by multiple notes
-      nb todo -a              Include todos from excluded notebooks
+      nb todo -p 1            Only high priority todos
+      nb todo --today         Only todos due today
+      nb todo --note myproject  A single note (flat list)
+      nb todo -n a -n b       Several notebooks (flat list)
       nb todo -c              Include completed todos
       nb todo -s tag          Sort by tag instead of source
-      nb todo --today         Show only todos due today
-      nb todo --week          Show only todos due this week
       nb todo -v myview       Apply saved view 'myview'
-      nb todo -n work --create-view work  Save current filters as view
-      nb todo --list-views    List all saved views
-      nb todo -l 10           Show only first 10 todos
-      nb todo -o 10 -l 10     Skip first 10, show next 10 (pagination)
-      nb todo -x              Expanded view (more content, less metadata)
-      nb todo -k              Display as kanban board
-      nb todo -k -b sprint    Use custom board config
-      nb todo -C              Copy todo list to clipboard
+      nb todo -l 10           Only the first 10 todos
+      nb todo -w              Wide view (more content, less metadata)
+      nb todo -k              Kanban board
+      nb todo -C              Copy the list to the clipboard
     """
     # If invoking a subcommand, skip the listing logic
     if ctx.invoked_subcommand is not None:
         return
 
     config = get_config()
+
+    if general_only and (notebook or note or section or show_all):
+        raise click.UsageError(
+            "-g shows only the general list; it can't be combined with "
+            "-n, --note, -S or --all."
+        )
+
+    from nb.cli.utils import pull_from_phone_quietly
+
+    pull_from_phone_quietly()
 
     # Handle view operations first (they don't list todos)
     if list_views:
@@ -298,24 +319,90 @@ def todo(
     from nb.index.scanner import remove_deleted_notes
 
     remove_deleted_notes()
-    index_all_notes(index_vectors=False)
+    index_all_notes()
 
     # Interactive mode uses TUI
     if interactive:
         from nb.tui.todos import run_interactive_todos
 
-        run_interactive_todos()
+        start: list[str] | None = None
+        if general_only:
+            from nb.tui.todos import GENERAL
+
+            start = [GENERAL]
+        elif notebook:
+            from nb.cli.utils import resolve_cli_context
+
+            start = [resolve_cli_context(notebook[0]).notebook]
+        elif not show_all:
+            from nb.core.context import context_from_path
+
+            here = context_from_path(Path.cwd())
+            start = [here.notebook] if here else None
+        run_interactive_todos(
+            show_completed=include_completed,
+            tag=tag,
+            notebooks=start,
+            exclude_notebooks=list(exclude_notebook) if exclude_notebook else None,
+        )
         return
 
-    # Resolve notebooks with fuzzy matching
-    # Supports "notebook/section" syntax (e.g., "projects/llmcli")
-    from nb.cli.utils import resolve_notebook
     from nb.utils.fuzzy import UserCancelled
+
+    tf = TodoFilters(
+        created_today=created_today,
+        created_week=created_week,
+        due_today=today,
+        due_week=week,
+        overdue=overdue,
+        priority=priority,
+        tag=tag,
+        exclude_tags=list(exclude_tag) if exclude_tag else None,
+        exclude_notebooks=list(exclude_notebook) if exclude_notebook else None,
+        hide_later=hide_later or focus,
+        hide_no_date=hide_no_date or focus,
+        focus=focus,
+        sort_by=sort_by or config.todo.default_sort,
+        include_completed=include_completed,
+    )
+
+    # Explicit note, section or multi-notebook filters give a flat listing; otherwise
+    # the listing is scoped (General + the context notebook's groups).
+    # -g is scoped too (to General alone), whatever a saved view asked for.
+    flat = not general_only and (
+        bool(note) or len(notebook) > 1 or bool(section) or bool(exclude_section)
+    )
+
+    if not flat and (general_only or not kanban):
+        from nb.cli.utils import resolve_cli_context
+
+        named = notebook[0] if notebook and not general_only else None
+        everywhere = show_all and not named  # -n wins over --all
+        nb_ctx = None if everywhere or general_only else resolve_cli_context(named)
+        # An explicit -n asks for that notebook, so General stays out of it.
+        general_mode: Literal["first", "hide", "only"] = (
+            "only" if general_only else "hide" if named else "first"
+        )
+        _list_scoped(
+            tf,
+            nb_ctx,
+            all_notebooks=everywhere,
+            expand=expand,
+            limit=limit,
+            offset=offset,
+            wide=wide,
+            copy=copy_to_clip,
+            by_file=by_file,
+            general=general_mode,
+        )
+        return
+
+    # Flat listing: resolve notebooks with fuzzy matching ("notebook/section" works)
+    from nb.cli.utils import resolve_notebook
 
     effective_notebooks: list[str] = []
     inline_sections: list[str] = []  # Sections parsed from notebook/section syntax
     for nb_name in notebook:
-        # Parse notebook/section syntax
         if "/" in nb_name:
             nb_part, sec_part = nb_name.split("/", 1)
             if config.get_notebook(nb_part):
@@ -336,11 +423,9 @@ def todo(
             else:
                 raise SystemExit(1)
 
-    # Combine CLI --section args with inline notebook/section args
     all_section_args = list(section) + inline_sections
 
-    # When sections are specified, also include notebooks that contain
-    # linked notes with matching sections
+    # Sections also match members filed under that section in another notebook
     if all_section_args:
         from nb.core.links import list_linked_notes
 
@@ -370,87 +455,21 @@ def todo(
         if section_pattern:
             effective_heading_sections.append(section_pattern)
 
-    # Resolve exclude notebooks with fuzzy matching
-    all_excluded_notebooks: list[str] | None = None
-    all_excluded_sections: list[tuple[str, str]] | None = None
-    if not effective_notebooks and not effective_notes:
-        # Apply exclusions only when not filtering by specific notebooks/notes
-        if show_all:
-            # --all overrides config exclusions but respects CLI exclusions
-            all_excluded_notebooks = (
-                list(exclude_notebook) if exclude_notebook else None
-            )
-        else:
-            # Merge config exclusions with CLI exclusions
-            config_excluded = config.excluded_notebooks() or []
-            all_excluded_notebooks = list(set(config_excluded) | set(exclude_notebook))
-            if not all_excluded_notebooks:
-                all_excluded_notebooks = None
-
-            # Section-level exclusions from config
-            config_excluded_sections = config.excluded_sections()
-            if config_excluded_sections:
-                all_excluded_sections = config_excluded_sections
-
-    # Get sort order
-    effective_sort = sort_by or config.todo.default_sort
-
-    # Focus mode implies hide_later and hide_no_date
-    if focus:
-        hide_later = True
-        hide_no_date = True
-
-    # Kanban mode
     if kanban:
         _display_kanban(
-            notebooks=effective_notebooks if effective_notebooks else None,
-            exclude_notebooks=all_excluded_notebooks,
+            notebooks=effective_notebooks or None,
+            exclude_notebooks=tf.exclude_notebooks,
             board_name=board,
         )
         return
 
-    # Resolve owner filter: --mine maps to the configured identity handle
-    effective_owner = owner
-    if mine:
-        from nb.core.team import get_identity
-
-        identity = get_identity()
-        if not identity.handle:
-            console.print(
-                "[red]No identity configured.[/red] "
-                "Set one with: [cyan]nb team set --handle <you>[/cyan]"
-            )
-            return
-        effective_owner = identity.handle
-
-    # Regular list view
+    tf.notebooks = effective_notebooks or None
+    tf.notes = effective_notes or None
+    tf.sections = effective_heading_sections or None
+    tf.path_sections = all_section_args or None
+    tf.exclude_path_sections = list(exclude_section) if exclude_section else None
     _list_todos(
-        created_today=created_today,
-        created_week=created_week,
-        due_today=today,
-        due_week=week,
-        overdue=overdue,
-        priority=priority,
-        owner=effective_owner,
-        tag=tag,
-        exclude_tags=list(exclude_tag) if exclude_tag else None,
-        notebooks=effective_notebooks if effective_notebooks else None,
-        notes=effective_notes if effective_notes else None,
-        sections=effective_heading_sections if effective_heading_sections else None,
-        exclude_notebooks=all_excluded_notebooks,
-        exclude_sections=all_excluded_sections,
-        path_sections=all_section_args if all_section_args else None,
-        exclude_path_sections=list(exclude_section) if exclude_section else None,
-        hide_later=hide_later,
-        hide_no_date=hide_no_date,
-        focus=focus,
-        sort_by=effective_sort,
-        include_completed=include_completed,
-        exclude_note_excluded=not show_all,
-        limit=limit,
-        offset=offset,
-        expand=expand,
-        copy=copy_to_clip,
+        tf, limit=limit, offset=offset, wide=wide, copy=copy_to_clip, by_file=by_file
     )
 
 
@@ -514,7 +533,7 @@ def _delete_todo_with_children(t, force: bool = False) -> int:
     except PermissionError as e:
         console.print(f"[red]{e}[/red]")
         console.print(
-            "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+            "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
         )
 
     return children_deleted
@@ -527,7 +546,19 @@ def _delete_todo_with_children(t, force: bool = False) -> int:
     "-t",
     "add_today",
     is_flag=True,
-    help="Add to today's daily note instead of inbox",
+    help="Add to today's daily (of the current or -n notebook)",
+)
+@click.option(
+    "--general",
+    "-g",
+    is_flag=True,
+    help="Add to the general list (notes_root/todo.md)",
+)
+@click.option(
+    "--notebook",
+    "-n",
+    help="Notebook or notebook/section to add to",
+    shell_complete=complete_notebook,
 )
 @click.option(
     "--note",
@@ -542,22 +573,40 @@ def _delete_todo_with_children(t, force: bool = False) -> int:
     help="Read todo(s) from clipboard",
 )
 def todo_add(
-    text: str | None, add_today: bool, target_note: str | None, paste: bool
+    text: str | None,
+    add_today: bool,
+    general: bool,
+    notebook: str | None,
+    target_note: str | None,
+    paste: bool,
 ) -> None:
-    """Add a new todo to the inbox (or today's note with --today).
+    """Add a todo where you are.
+
+    \b
+    Where it goes:
+      inside a notebook     that notebook's (or section's) todo.md, created if
+                            missing; an existing TODO.md is used instead
+      outside any notebook  the general list (notes_root/todo.md)
+      -g                    the general list, wherever you are
+      -n NB[/SECTION]       that notebook's (or section's) todo.md
+      --today               today's daily of the current (or -n) notebook
+      --note NOTE[::HEAD]   a specific note, optionally under a heading
 
     Accepts todo text as an argument, from stdin (piped input), or from
     clipboard (--paste). All sources are combined if multiple are provided.
     TEXT can include inline metadata:
 
     \b
-      @due(DATE)      Set due date (today, tomorrow, friday, 2024-12-25)
+      @due(DATE)      Due date: 2024-12-25, or today, tomorrow, friday, +3,
+                      written into the note as the date it means now
       @priority(N)    Set priority (1=high, 2=medium, 3=low)
       #tag            Add tags
 
     \b
     Examples:
       nb todo add "Review PR"
+      nb todo add -g "Renew passport"            # General list
+      nb todo add -n work/clients "Send invoice"
       nb todo add "Review PR @due(friday) #work"
       nb todo add "Urgent task @priority(1) @due(today)"
       nb todo add --today "Call dentist"
@@ -572,7 +621,7 @@ def todo_add(
 
     \b
     Piping examples:
-      echo "Review PR" | nb todo add               # Pipe to inbox
+      echo "Review PR" | nb todo add               # Pipe in
       echo "Task @due(friday)" | nb todo add       # Pipe with metadata
 
     \b
@@ -637,8 +686,7 @@ def todo_add(
             section = None
 
         # Use resolve_note_ref which handles:
-        # - Note aliases (from 'nb alias')
-        # - Linked note aliases in notebook context (from 'nb link')
+        # - Member aliases in notebook context (from 'nb add')
         # - notebook/note format parsing
         # - Date-based notebooks
         # - Fuzzy matching
@@ -721,36 +769,89 @@ def todo_add(
         except FileNotFoundError as e:
             console.print(f"[red]{e}[/red]")
             raise SystemExit(1) from None
-    elif add_today:
-        added_todos = []
-        for todo_text in todo_texts:
-            t = add_todo_to_daily_note(todo_text)
-            added_todos.append(t)
-
-        if len(added_todos) == 1:
-            console.print(
-                f"[green]Added to today's note:[/green] {added_todos[0].content}"
-            )
-            console.print(f"[dim]ID: {added_todos[0].id[:TODO_ID_DISPLAY_LEN]}[/dim]")
-        else:
-            console.print(
-                f"[green]Added {len(added_todos)} todos to today's note[/green]"
-            )
-            for t in added_todos:
-                console.print(f"  [dim]{t.id[:TODO_ID_DISPLAY_LEN]}[/dim] {t.content}")
     else:
-        added_todos = []
-        for todo_text in todo_texts:
-            t = add_todo_to_inbox(todo_text)
-            added_todos.append(t)
+        _add_to_target(todo_texts, notebook, general, add_today)
 
-        if len(added_todos) == 1:
-            console.print(f"[green]Added to inbox:[/green] {added_todos[0].content}")
-            console.print(f"[dim]ID: {added_todos[0].id[:TODO_ID_DISPLAY_LEN]}[/dim]")
+
+def _add_to_target(
+    todo_texts: list[str], notebook: str | None, general: bool, add_today: bool
+) -> None:
+    """`nb todo add` without --note: the general list, a daily or a todo file."""
+    from nb.core.context import NotebookContext, resolve_context
+    from nb.core.todo_scope import add_target, todo_file_for
+    from nb.core.todos import add_todo_to_note
+
+    ctx: NotebookContext | None
+    if notebook:
+        from nb.cli.utils import resolve_cli_context
+
+        ctx = resolve_cli_context(notebook)
+    else:
+        ctx = resolve_context()
+    target = add_target(ctx, general=general, today=add_today)
+
+    where = target.label
+    path = None
+    if target.kind == "file" and ctx is not None:
+        path = todo_file_for(ctx.notebook, ctx.section)
+        rel = path.relative_to(get_config().notebook_dir(ctx.notebook)).as_posix()
+        where = f"{ctx.notebook} ({rel})"
+
+    added = []
+    for todo_text in todo_texts:
+        if path is not None:
+            added.append(add_todo_to_note(todo_text, path))
+        elif target.kind == "daily":
+            added.append(add_todo_to_daily_note(todo_text, notebook=target.notebook))
         else:
-            console.print(f"[green]Added {len(added_todos)} todos to inbox[/green]")
-            for t in added_todos:
-                console.print(f"  [dim]{t.id[:TODO_ID_DISPLAY_LEN]}[/dim] {t.content}")
+            added.append(add_todo_to_inbox(todo_text))
+
+    if len(added) == 1:
+        console.print(f"[green]Added to {where}:[/green] {added[0].content}")
+        console.print(f"[dim]ID: {added[0].id[:TODO_ID_DISPLAY_LEN]}[/dim]")
+    else:
+        console.print(f"[green]Added {len(added)} todos to {where}[/green]")
+        for t in added:
+            console.print(f"  [dim]{t.id[:TODO_ID_DISPLAY_LEN]}[/dim] {t.content}")
+
+
+@todo.command("triage")
+@click.option(
+    "--notebook",
+    "-n",
+    help="Triage this notebook's (or notebook/section's) todos instead of the general list",
+    shell_complete=complete_notebook,
+)
+def todo_triage(notebook: str | None) -> None:
+    """Walk a todo list one item at a time and file it.
+
+    \b
+    For each open todo in the general list (notes_root/todo.md), or with -n in
+    that notebook (or notebook/section), file by file:
+      m  move it to a notebook or notebook/section (its todo.md)
+      p  mark it in progress
+      d  mark it done
+      x  delete it
+      s  skip it for now
+      q  stop
+
+    Inside a notebook, the move destination defaults to it.
+
+    \b
+    Examples:
+      nb todo triage                  The general list
+      nb todo triage -n work          Every open todo in 'work'
+      nb todo triage -n work/clients  Only that section
+    """
+    from .triage import run_triage
+
+    if notebook:
+        from nb.cli.utils import resolve_cli_context
+
+        ctx = resolve_cli_context(notebook)
+        run_triage(ctx.notebook, ctx.section)
+    else:
+        run_triage()
 
 
 @todo.command("done")
@@ -810,7 +911,7 @@ def todo_done(todo_id: tuple[str, ...]) -> None:
         except PermissionError as e:
             console.print(f"[red]{e}[/red]")
             console.print(
-                "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+                "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
             )
             raise SystemExit(1) from None
 
@@ -858,7 +959,7 @@ def todo_undone(todo_id: tuple[str, ...]) -> None:
         except PermissionError as e:
             console.print(f"[red]{e}[/red]")
             console.print(
-                "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+                "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
             )
             raise SystemExit(1) from None
 
@@ -919,7 +1020,7 @@ def todo_start(todo_id: tuple[str, ...]) -> None:
         except PermissionError as e:
             console.print(f"[red]{e}[/red]")
             console.print(
-                "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+                "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
             )
             raise SystemExit(1) from None
 
@@ -979,7 +1080,7 @@ def todo_pause(todo_id: tuple[str, ...]) -> None:
         except PermissionError as e:
             console.print(f"[red]{e}[/red]")
             console.print(
-                "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+                "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
             )
             raise SystemExit(1) from None
 
@@ -1080,7 +1181,7 @@ def todo_due(todo_id: tuple[str, ...], date_expr: str) -> None:
         except PermissionError as e:
             console.print(f"[red]{e}[/red]")
             console.print(
-                "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+                "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
             )
             raise SystemExit(1) from None
 
@@ -1129,8 +1230,6 @@ def todo_show(todo_id: str, copy_to_clip: bool) -> None:
         console.print(f"Due: {t.due_date}")
     if t.priority:
         console.print(f"Priority: {t.priority.value}")
-    if t.owner:
-        console.print(f"Owner: @{t.owner}")
     if t.tags:
         console.print(f"Tags: {', '.join(t.tags)}")
     if t.notebook:
@@ -1178,19 +1277,15 @@ def todo_edit(todo_id: str) -> None:
     config = get_config()
     path = t.source.path
 
-    # Capture mtime before edit
-    try:
-        mtime_before = path.stat().st_mtime
-    except OSError:
-        mtime_before = None
+    from nb.core.notes import snapshot_before_edit, sync_note_after_edit
+
+    mtime_before, text_before = snapshot_before_edit(path)
 
     console.print(f"[dim]Opening {path.name}:{t.line_number}...[/dim]")
     open_in_editor(path, line=t.line_number, editor=config.editor)
 
     # Sync if file was modified
-    from nb.core.notes import sync_note_after_edit
-
-    sync_note_after_edit(path, config.notes_root, mtime_before)
+    sync_note_after_edit(path, config.notes_root, mtime_before, text_before)
 
 
 @todo.command("delete")
@@ -1260,485 +1355,8 @@ def todo_delete(todo_id: tuple[str, ...], force: bool) -> None:
         except PermissionError as e:
             console.print(f"[red]{e}[/red]")
             console.print(
-                "[dim]Hint: Use 'nb link' to enable sync for external files.[/dim]"
+                "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
             )
-
-
-@todo.command("review")
-@click.option(
-    "--weekly", "-w", is_flag=True, help="Include this week + no-due-date items"
-)
-@click.option(
-    "--all",
-    "-a",
-    "show_all",
-    is_flag=True,
-    help="Review all incomplete todos",
-)
-@click.option(
-    "--include-no-due-date",
-    "-u",
-    "include_no_due_date",
-    is_flag=True,
-    help="Also include todos with no due date",
-)
-@click.option(
-    "--priority",
-    "-p",
-    type=click.Choice(["1", "2", "3", "high", "medium", "low"], case_sensitive=False),
-    help="Filter by priority (1/high, 2/medium, 3/low)",
-)
-@click.option("--tag", "-t", help="Filter by tag", shell_complete=complete_tag)
-@click.option(
-    "--notebook",
-    "-n",
-    multiple=True,
-    help="Filter by notebook (repeatable)",
-    shell_complete=complete_notebook,
-)
-@click.option(
-    "--note",
-    "-N",
-    multiple=True,
-    help="Filter by note path (repeatable)",
-)
-@click.option(
-    "--exclude-notebook",
-    "-xn",
-    multiple=True,
-    help="Exclude todos from this notebook (repeatable)",
-    shell_complete=complete_notebook,
-)
-def todo_review(
-    weekly: bool,
-    show_all: bool,
-    include_no_due_date: bool,
-    priority: str | None,
-    tag: str | None,
-    notebook: tuple[str, ...],
-    note: tuple[str, ...],
-    exclude_notebook: tuple[str, ...],
-) -> None:
-    """Interactively review and triage todos.
-
-    Opens an interactive TUI to quickly process overdue and upcoming todos.
-    Use keyboard shortcuts to mark done, reschedule, or delete items.
-
-    \b
-    Scopes:
-      (default)      Overdue + due today
-      --weekly       Overdue + this week + items with no due date
-      --all          All incomplete todos
-      -u             Add todos with no due date to current scope
-
-    \b
-    Actions (in TUI):
-      d  Mark done         s  Start (in progress)
-      t  Tomorrow          f  This Friday
-      m  Next Monday       w  Next week
-      n  Next month        c  Custom date
-      e  Edit in editor    k  Skip (move to next)
-      x  Delete            q  Quit review
-
-    \b
-    Navigation:
-      Up/Down  Move selection    Enter  Select
-
-    \b
-    Examples:
-      nb todo review              Review overdue + due today
-      nb todo review --weekly     Include this week's todos
-      nb todo review --all        Review everything incomplete
-      nb todo review -u           Include todos with no due date
-      nb todo review -p high      Review only high priority todos
-      nb todo review -t work      Review only #work tagged todos
-      nb todo review -n daily     Review only from daily notebook
-    """
-    from nb.cli.utils import resolve_notebook
-    from nb.tui.review import run_review
-    from nb.utils.fuzzy import UserCancelled
-
-    config = get_config()
-
-    # Determine scope
-    if show_all:
-        scope = "all"
-    elif weekly:
-        scope = "weekly"
-    else:
-        scope = "daily"
-
-    # Convert priority string to integer
-    priority_int: int | None = None
-    if priority:
-        priority_map = {"high": 1, "medium": 2, "low": 3, "1": 1, "2": 2, "3": 3}
-        priority_int = priority_map.get(priority.lower())
-
-    # Resolve notebooks with fuzzy matching
-    effective_notebooks: list[str] = []
-    for nb_name in notebook:
-        if config.get_notebook(nb_name):
-            effective_notebooks.append(nb_name)
-        else:
-            try:
-                resolved = resolve_notebook(nb_name, allow_virtual=True)
-            except UserCancelled:
-                console.print("[dim]Cancelled.[/dim]")
-                raise SystemExit(1) from None
-            if resolved:
-                effective_notebooks.append(resolved)
-            else:
-                raise SystemExit(1)
-
-    # Resolve notes
-    from nb.cli.utils import resolve_note_for_todo_filter
-
-    effective_notes: list[str] = []
-    for note_ref in note:
-        try:
-            resolved_path, _ = resolve_note_for_todo_filter(note_ref)
-        except UserCancelled:
-            console.print("[dim]Cancelled.[/dim]")
-            raise SystemExit(1) from None
-        if resolved_path:
-            effective_notes.append(resolved_path)
-        else:
-            console.print(f"[yellow]Note not found: {note_ref}[/yellow]")
-            raise SystemExit(1)
-
-    # Get excluded notebooks
-    # - CLI --exclude-notebook flags always apply (user explicitly requested)
-    # - Config exclusions only apply when not using --all (--all overrides config, not CLI)
-    # - Skip all exclusions when filtering by specific notebooks or notes
-    all_excluded_notebooks: list[str] | None = None
-    if not effective_notebooks and not effective_notes:
-        if show_all:
-            # --all overrides config exclusions, but respect CLI --exclude-notebook
-            all_excluded_notebooks = (
-                list(exclude_notebook) if exclude_notebook else None
-            )
-        else:
-            # Merge config exclusions with CLI exclusions
-            config_excluded = config.excluded_notebooks() or []
-            all_excluded_notebooks = list(set(config_excluded) | set(exclude_notebook))
-            if not all_excluded_notebooks:
-                all_excluded_notebooks = None
-
-    # Convert to proper types
-    notebooks_filter = effective_notebooks if effective_notebooks else None
-    notes_filter = effective_notes if effective_notes else None
-
-    # Run the review TUI
-    run_review(
-        scope=scope,
-        tag=tag,
-        priority=priority_int,
-        notebooks=notebooks_filter,
-        notes=notes_filter,
-        exclude_notebooks=all_excluded_notebooks,
-        include_no_due_date=include_no_due_date,
-    )
-
-
-@todo.command("all-done")
-@click.argument("note_ref")
-@click.option(
-    "--notebook",
-    "-n",
-    help="Notebook to search in",
-    shell_complete=complete_notebook,
-)
-@click.option(
-    "--in-progress",
-    "-i",
-    "in_progress_only",
-    is_flag=True,
-    help="Only mark in-progress todos as completed (not pending)",
-)
-@click.option("--force", "-f", is_flag=True, help="Skip confirmation")
-def todo_all_done(
-    note_ref: str, notebook: str | None, in_progress_only: bool, force: bool
-) -> None:
-    """Mark all todos in a note as completed.
-
-    NOTE_REF can be:
-    - A note name: "myproject", "friday"
-    - A notebook/note path: "work/myproject", "daily/friday"
-    - A note alias (from 'nb alias')
-
-    Use --in-progress to only mark in-progress todos as completed,
-    leaving pending todos unchanged.
-
-    \b
-    Examples:
-      nb todo all-done friday                 # Friday's daily note
-      nb todo all-done myproject -n work      # work/myproject.md
-      nb todo all-done work/myproject         # Same as above
-      nb todo all-done myalias                # By alias
-      nb todo all-done friday -f              # Skip confirmation
-      nb todo all-done friday --in-progress   # Only complete in-progress todos
-    """
-    from rich.prompt import Confirm
-
-    from nb.cli.utils import resolve_note_ref
-    from nb.utils.fuzzy import UserCancelled
-    from nb.utils.hashing import normalize_path
-
-    # Handle notebook/note format in note_ref
-    if "/" in note_ref and not notebook:
-        parts = note_ref.split("/", 1)
-        notebook = parts[0]
-        note_ref = parts[1]
-
-    # Resolve the note
-    try:
-        note_path = resolve_note_ref(note_ref, notebook=notebook, ensure_exists=True)
-    except UserCancelled:
-        console.print("[dim]Cancelled.[/dim]")
-        raise SystemExit(1) from None
-
-    if not note_path:
-        console.print(f"[red]Note not found: {note_ref}[/red]")
-        raise SystemExit(1)
-
-    # Query incomplete todos for this note
-    normalized_path = normalize_path(note_path)
-    if in_progress_only:
-        # Only get IN_PROGRESS todos (not PENDING)
-        todos = query_todos(
-            status=TodoStatus.IN_PROGRESS,
-            notes=[normalized_path],
-            parent_only=False,  # Include subtasks
-            exclude_note_excluded=False,  # Don't exclude - user explicitly asked
-        )
-    else:
-        # Get all incomplete todos (PENDING + IN_PROGRESS)
-        todos = query_todos(
-            completed=False,
-            notes=[normalized_path],
-            parent_only=False,  # Include subtasks
-            exclude_note_excluded=False,  # Don't exclude - user explicitly asked
-        )
-
-    if not todos:
-        if in_progress_only:
-            console.print(f"[dim]No in-progress todos in {note_path.name}[/dim]")
-        else:
-            console.print(f"[dim]No incomplete todos in {note_path.name}[/dim]")
-        return
-
-    # Show confirmation unless --force
-    if not force:
-        if in_progress_only:
-            console.print(
-                f"\n[bold]Mark in-progress todos as done in:[/bold] {note_path.name}"
-            )
-            console.print(f"[dim]Found {len(todos)} in-progress todo(s)[/dim]")
-        else:
-            console.print(f"\n[bold]Mark all todos as done in:[/bold] {note_path.name}")
-            console.print(f"[dim]Found {len(todos)} incomplete todo(s)[/dim]")
-
-        for t in todos[:5]:
-            console.print(
-                f"  [dim]o[/dim] {t.content[:50]}{'...' if len(t.content) > 50 else ''}"
-            )
-        if len(todos) > 5:
-            console.print(f"  [dim]... and {len(todos) - 5} more[/dim]")
-
-        if not Confirm.ask("Mark all as completed?", default=True):
-            console.print("[dim]Cancelled.[/dim]")
-            return
-
-    # Mark each todo as complete
-    completed_count = 0
-    for t in todos:
-        try:
-            actual_line = set_todo_status_in_file(
-                t.source.path,
-                t.line_number,
-                TodoStatus.COMPLETED,
-                expected_content=t.content,
-            )
-            if actual_line is not None:
-                update_todo_status(t.id, TodoStatus.COMPLETED)
-                completed_count += 1
-        except PermissionError:
-            # Skip linked files without sync, but don't fail entirely
-            pass
-
-    console.print(
-        f"[green]Completed {completed_count} todo(s)[/green] in {note_path.name}"
-    )
-
-
-@todo.command("completed")
-@click.option("--today", "-T", is_flag=True, help="Show todos completed today")
-@click.option("--yesterday", "-Y", is_flag=True, help="Show todos completed yesterday")
-@click.option("--week", "-W", is_flag=True, help="Show todos completed this week")
-@click.option("--days", "-d", type=int, help="Show todos completed in last N days")
-@click.option(
-    "--notebook",
-    "-n",
-    multiple=True,
-    help="Filter by notebook (repeatable)",
-    shell_complete=complete_notebook,
-)
-@click.option("--tag", "-t", help="Filter by tag", shell_complete=complete_tag)
-@click.option("--limit", "-l", type=int, default=50, help="Maximum number of todos")
-def todo_completed(
-    today: bool,
-    yesterday: bool,
-    week: bool,
-    days: int | None,
-    notebook: tuple[str, ...],
-    tag: str | None,
-    limit: int,
-) -> None:
-    """Show recently completed todos.
-
-    View todos that were marked as completed within a specified time period.
-    By default, shows todos completed in the last 7 days.
-
-    \b
-    Examples:
-      nb todo completed                Show completed in last 7 days
-      nb todo completed --today        Show completed today
-      nb todo completed --week         Show completed this week
-      nb todo completed -d 30          Show completed in last 30 days
-      nb todo completed -n work        Show completed from work notebook
-      nb todo completed -t project     Show completed todos tagged #project
-    """
-    # Ensure todos are indexed
-    index_all_notes(index_vectors=False)
-
-    config = get_config()
-
-    # Resolve notebooks with fuzzy matching
-    from nb.cli.utils import resolve_notebook
-    from nb.utils.fuzzy import UserCancelled
-
-    effective_notebooks: list[str] = []
-    for nb_name in notebook:
-        if config.get_notebook(nb_name):
-            effective_notebooks.append(nb_name)
-        else:
-            try:
-                resolved = resolve_notebook(nb_name, allow_virtual=True)
-            except UserCancelled:
-                console.print("[dim]Cancelled.[/dim]")
-                raise SystemExit(1) from None
-            if resolved:
-                effective_notebooks.append(resolved)
-            else:
-                raise SystemExit(1)
-
-    # Determine date range
-    today_date = date.today()
-    if today and yesterday:
-        start_date = today_date - timedelta(days=1)
-        end_date = today_date
-        period_label = "yesterday and today"
-    elif today:
-        start_date = end_date = today_date
-        period_label = "today"
-    elif yesterday:
-        start_date = end_date = today_date - timedelta(days=1)
-        period_label = "yesterday"
-    elif week:
-        week_start, week_end = get_week_range()
-        start_date = week_start
-        end_date = week_end
-        period_label = "this week"
-    elif days:
-        start_date = today_date - timedelta(days=days)
-        end_date = today_date
-        period_label = f"last {days} days"
-    else:
-        # Default: last 7 days
-        start_date = today_date - timedelta(days=7)
-        end_date = today_date
-        period_label = "last 7 days"
-
-    # Query completed todos
-    todos = query_todos(
-        status=TodoStatus.COMPLETED,
-        completed_date_start=start_date,
-        completed_date_end=end_date,
-        notebooks=effective_notebooks if effective_notebooks else None,
-        tag=tag,
-        parent_only=True,
-        exclude_note_excluded=False,  # Show all completed todos
-    )
-
-    if not todos:
-        console.print(f"[dim]No completed todos {period_label}.[/dim]")
-        return
-
-    # Group by completion date
-    from nb.index.db import get_db
-
-    db = get_db()
-    todo_dates = {}
-    for t in todos:
-        row = db.fetchone("SELECT completed_date FROM todos WHERE id = ?", (t.id,))
-        if row and row["completed_date"]:
-            todo_dates[t.id] = date.fromisoformat(row["completed_date"])
-        else:
-            todo_dates[t.id] = t.created_date or today_date
-
-    # Group todos by completion date
-    by_date: dict[date, list] = {}
-    for t in todos:
-        d = todo_dates.get(t.id, today_date)
-        if d not in by_date:
-            by_date[d] = []
-        by_date[d].append(t)
-
-    # Display header
-    console.print(f"\n[bold]Completed Todos[/bold] ({period_label})\n")
-
-    # Display grouped by date (newest first)
-    displayed = 0
-    for d in sorted(by_date.keys(), reverse=True):
-        if displayed >= limit:
-            break
-
-        # Format date header
-        if d == today_date:
-            date_label = "Today"
-        elif d == today_date - timedelta(days=1):
-            date_label = "Yesterday"
-        else:
-            date_label = d.strftime("%A, %B %d")
-
-        console.print(f"[bold cyan]{date_label}[/bold cyan]")
-
-        for t in by_date[d]:
-            if displayed >= limit:
-                break
-
-            # Get notebook display info
-            nb_color, _ = get_notebook_display_info(t.notebook or "")
-
-            # Truncate content if needed
-            content = t.content
-            max_content = 60
-            if len(content) > max_content:
-                content = content[: max_content - 3] + "..."
-
-            # Format the todo line
-            nb_display = f"[{nb_color}]{t.notebook}[/{nb_color}]" if t.notebook else ""
-            console.print(f"  [green][x][/green] {content} [dim]{nb_display}[/dim]")
-            displayed += 1
-
-        console.print()  # Blank line between dates
-
-    # Summary
-    total = len(todos)
-    if displayed < total:
-        console.print(f"[dim]Showing {displayed} of {total} completed todos[/dim]")
-    else:
-        console.print(f"[dim]{total} todo(s) completed {period_label}[/dim]")
 
 
 @todo.command("mv")
@@ -1833,96 +1451,6 @@ def todo_mv(args: tuple[str, ...]) -> None:
     except PermissionError as e:
         console.print(f"[red]{e}[/red]")
         console.print(
-            "[dim]Hint: Use 'nb link --sync' to enable sync for external files.[/dim]"
+            "[dim]Hint: set sync = true for it in the notebook's .nb.toml (or re-add it without --no-sync).[/dim]"
         )
-        raise SystemExit(1) from None
-
-
-@todo.command("cp")
-@click.argument("args", nargs=-1)
-def todo_cp(args: tuple[str, ...]) -> None:
-    """Copy todos to a different note.
-
-    The last argument is the destination note, all preceding arguments are todo IDs.
-    Original todos remain unchanged; copies are added to the destination.
-
-    Destination can include "::section" to specify a section heading.
-
-    Note: Copied todos will get new IDs since IDs include the source path.
-
-    \b
-    Examples:
-      nb todo cp abc123 work/project
-      nb todo cp abc123 def456 work/project
-      nb todo cp abc123 work/project::Tasks   # Add under "Tasks" section
-    """
-    from nb.core.todos import copy_todos_batch
-    from nb.utils.fuzzy import UserCancelled
-
-    if len(args) < 2:
-        console.print("[red]Usage: nb todo cp <TODO_ID...> <dest-note>[/red]")
-        console.print(
-            "[dim]Last argument is destination, preceding are todo IDs.[/dim]"
-        )
-        raise SystemExit(1)
-
-    todo_ids = list(args[:-1])
-    dest_ref = args[-1]
-
-    # Parse destination for note::section syntax
-    section = None
-    if "::" in dest_ref:
-        dest_ref, section = dest_ref.split("::", 1)
-
-    config = get_config()
-
-    # Resolve todo IDs (allow partial matches)
-    resolved_ids: list[str] = []
-    todos_info: list[str] = []  # content for display
-    for tid in todo_ids:
-        t = find_todo(tid)
-        if not t:
-            console.print(f"[red]Todo not found: {tid}[/red]")
-            console.print(
-                "[dim]Hint: Run 'nb index' to refresh, or 'nb todo' to list todos.[/dim]"
-            )
-            raise SystemExit(1)
-        resolved_ids.append(t.id)
-        todos_info.append(t.content)
-
-    # Resolve destination note
-    try:
-        dest_path = resolve_note_ref(dest_ref)
-    except UserCancelled:
-        console.print("[dim]Cancelled.[/dim]")
-        raise SystemExit(1) from None
-
-    if not dest_path:
-        console.print(f"[red]Could not resolve destination note: {dest_ref}[/red]")
-        raise SystemExit(1)
-
-    dest_display = get_display_path(dest_path)
-    section_display = f"::{section}" if section else ""
-
-    try:
-        new_todos = copy_todos_batch(
-            resolved_ids, dest_path, section=section, notes_root=config.notes_root
-        )
-
-        console.print(
-            f"\n[green]Copied {len(new_todos)} todo(s) to:[/green] {dest_display}{section_display}\n"
-        )
-
-        for content, new_todo in zip(todos_info, new_todos, strict=True):
-            new_id = new_todo.id[:TODO_ID_DISPLAY_LEN]
-            # Truncate content if needed
-            max_len = 50
-            display_content = (
-                content if len(content) <= max_len else content[: max_len - 3] + "..."
-            )
-            console.print(f"  {display_content}")
-            console.print(f"    [dim]New ID: {new_id}[/dim]")
-
-    except ValueError as e:
-        console.print(f"[red]{e}[/red]")
         raise SystemExit(1) from None

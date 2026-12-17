@@ -6,8 +6,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 # Install dependencies
-uv sync              # Production dependencies
-uv sync --dev        # Include dev tools (pytest, ruff, black, mypy)
+uv sync              # Production dependencies only
+uv sync --all-extras # Everything: recorder, mcp, quickcapture, dev tools, docs
+                     # (these are extras, not dependency groups: `--dev` installs none
+                     # of them and uninstalls the ones present)
 
 # Run tests
 .venv/Scripts/python.exe -m pytest        # All tests
@@ -28,9 +30,10 @@ uv sync --dev        # Include dev tools (pytest, ruff, black, mypy)
 ```
 nb/cli/         CLI commands (Click framework)
 nb/core/        Business logic (note/todo operations)
-nb/index/       SQLite database, file scanning, hybrid search
+nb/index/       SQLite database, file scanning, FTS5 full-text search
 nb/tui/         Interactive terminal UI (Rich)
 nb/quickcapture/ Windows global-hotkey quick-capture tray app
+nb/phone/       Phone capture: Cloudflare Worker (worker/), pull client, deploy
 nb/utils/       Date parsing, markdown, hashing utilities
 nb/models.py    Data models (Note, Todo, Attachment)
 nb/config.py    Configuration management
@@ -40,23 +43,61 @@ nb/config.py    Configuration management
 
 **Key principle**: Markdown files are the source of truth. The SQLite database (`notes_root/.nb/index.db`) is a cache that can be rebuilt anytime with `nb index --force`.
 
+**Schema** (`nb/index/db.py`): one flat schema, no migration chain. `CACHE_SCHEMA` tables are
+derived from files; `STATE_SCHEMA` tables (`inbox_items` = Raindrop clip history, `note_views`,
+`phone_items`) are not. When `SCHEMA_VERSION` changes, `init_db` drops only the cache tables, so bump it
+freely, but never put non-derivable data in a cache table or drop a state table. `STATE_SCHEMA` is
+applied on every open (all `IF NOT EXISTS`), so a new state table needs no version bump; tests start
+from fresh databases, so they won't catch a table missing from an existing index.
+
 ## Key Patterns
 
-- **Todo extraction**: Parses `- [ ]`, `- [^]`, `- [x]` checkboxes with metadata (`@due()`, `@priority()`, `#tags`)
-- **Change detection**: SHA256 hash per file for incremental indexing
+- **Todo extraction**: Parses `- [ ]`, `- [^]`, `- [x]` checkboxes with metadata (`@due()`, `@priority()`, `#tags`).
+  In a file, `@due()` counts only as a real date (`YYYY-MM-DD[ HH:MM]`, `DUE_DATE_PATTERN`); the
+  add functions in `nb/core/todos.py` turn relative input (`@due(friday)`) into a date when writing
+  (`resolve_due_input`). Indexing never rewrites a file. The one rewrite after hand editing is
+  `sync_note_after_edit` (`nb today` / `open` / `todo edit`): `resolve_due_in_file` dates the todo
+  lines that were not in the file when the editor opened, and no others (older ones would drift).
+- **Change detection** (`needs_reindex`): an unchanged mtime means unchanged content, because
+  the indexer stats a file *before* reading it; only a changed mtime costs a SHA256 compare. So a
+  no-change scan is a stat per file, and `nb search` / `nb last` refresh their scope before
+  querying (edits made in an IDE show up). Keep the stat-before-read order in the index paths.
 - **Todo IDs**: First 8 chars of SHA256(path:content) - stable but changes if content/path changes (displayed as 6 chars in CLI for brevity)
-- **Date-based notebooks**: Two modes:
-  - **Daily** (`date_based: true`): One file per day: `daily/2025/Nov25-Dec01/2025-11-27.md`
-  - **Weekly** (`date_based: "weekly"`): One file per week with daily sections: `journal/2025/Nov25-Dec01.md`
-  - The built-in `daily` notebook has its own entry points in `nb/core/notes.py`
-    (`get_daily_note_path` / `ensure_daily_note`), used by `nb today`, quick capture, the
-    todo inbox and the AI commands. They resolve the mode via `_resolve_daily_path` — keep
-    any new daily-note code going through them rather than rebuilding the path, or weekly
-    mode silently reverts to per-day files for that command. Appends must use
-    `append_to_daily_note`: a weekly file's last line is not necessarily today's section.
-- **Hybrid search**: 70% semantic (vector embeddings) + 30% keyword (FTS5)
-- **Notebook sections**: Subfolder-based organization within notebooks (see below)
-- **Linked notes**: External files/directories indexed alongside notes (see below)
+- **Dailies** (`nb/core/daily.py`): every notebook has its own, flat:
+  `<notebook>/daily/YYYY-MM-DD.md`. The notebook named `daily` holds them at its root
+  (`notes_root/daily/2026-11-21.md`). There are no date modes (`date_based` in old configs is
+  ignored) and no week or year folders. `notebook=None` means the context notebook
+  (`resolve_context`), so CLI commands follow the working directory; the tray app passes the
+  default notebook explicitly, since its working directory means nothing. Go through
+  `daily_path` / `ensure_daily` / `append_daily` (or the `nb.core.notes` wrappers
+  `get_daily_note_path` / `ensure_daily_note` / `append_to_daily_note`); don't build the
+  path by hand. `carry_over_todos` is the read-time "open from earlier days" view that
+  `nb -s today` prints (not when the editor opens: it would cover the list): every earlier daily
+  of the notebook, no cutoff, so nothing unfinished gets lost. It parses those dailies directly
+  (skipping files with no open checkbox) and copies nothing.
+- **Search**: lexical only. `notes_fts` is an external-content FTS5 table over
+  `notes(title, content)` kept in sync by triggers (see `CACHE_SCHEMA`), so anything written to
+  `notes` is searchable. BM25 ranking, title weighted 5x. The triggers rely on
+  `PRAGMA recursive_triggers = ON` (set in `Database.connect`) so `INSERT OR REPLACE`
+  removes the old FTS row; don't drop it. `nb grep` is the exact/regex counterpart.
+- **Lazy CLI loading**: `LAZY_COMMANDS` in `nb/cli/__init__.py` maps each command to the
+  module that registers it, so a command imports only its own module. When adding a
+  command, add it to the table; `tests/test_cli_lazy.py` fails otherwise, and also fails
+  if heavy modules (httpx, all2md, rich.markdown, recorder, AI) load at startup.
+- **Notebooks, members and context**: see "Notebooks" below.
+- **Note references** (`nb/core/resolve.py`): `resolve_ref` is the one matcher behind `nb open`,
+  `show`, `edit`, `where`, `delete`, `mv`, the todo `--note` filter and MCP `read_note`. Stages in
+  order, first stage with any hit decides (several hits -> picker, never a looser stage): alias,
+  exact path, exact stem, *date* (strict: digits, weekdays or named days; a bare month is not a
+  date), path prefix, stem prefix, substring, segments (`clients/acme`), exact title, title
+  substring; nothing -> fuzzy `suggestions`. Scope: `-n` or a leading notebook name alone; else the
+  cwd notebook, then everything. Candidates come from the index after an incremental refresh.
+  It never prompts: `nb.cli.utils.resolve_note_ref` adds the picker and "did you mean".
+- **Summaries** (`nb/core/ai/summarize.py`): one request per `nb summarize`, not per note.
+  Notebook/tag targets read note content from the index (so members and converted documents
+  are included, after an incremental reindex); `fit_notes` keeps short notes whole and trims
+  only the longest to beginning + end (`excerpt`) to fit `CHAR_BUDGET`, dropping the oldest
+  notes only as a last resort.
 
 ## API Key Configuration
 
@@ -70,17 +111,15 @@ API keys are **never stored in config.yaml** (which may be committed to VCS). Th
 **Supported API keys**:
 | Environment Variable | Service | Used By |
 |---------------------|---------|---------|
-| `ANTHROPIC_API_KEY` | LLM (Claude) | AI commands (`nb ask`, `nb assistant`, etc.) when `llm.provider: anthropic` |
-| `OPENAI_API_KEY` | LLM / Embeddings | AI commands when `llm.provider: openai`, or embeddings when `embeddings.provider: openai` |
-| `SERPER_API_KEY` | Web Search | `nb research` command |
+| `ANTHROPIC_API_KEY` | LLM (Claude, the only provider) | `nb summarize`, meeting notes after `nb record`, inbox summaries |
 | `DEEPGRAM_API_KEY` | Transcription | `nb transcribe` command |
 | `RAINDROP_API_KEY` | Inbox | `nb inbox` command |
+| `NB_CAPTURE_URL` / `NB_CAPTURE_TOKEN` | Phone capture Worker | `nb phone` (written by `nb phone deploy`) |
 
 **Example `.nb/.env` file**:
 ```
 ANTHROPIC_API_KEY=sk-ant-...
 DEEPGRAM_API_KEY=...
-SERPER_API_KEY=...
 ```
 
 **Useful commands**:
@@ -98,11 +137,8 @@ SERPER_API_KEY=...
 # Contract tests (requires API keys in .env)
 .venv/Scripts/python.exe -m pytest -m contract
 
-# Vector/embeddings tests (requires OPENAI_API_KEY)
-.venv/Scripts/python.exe -m pytest -m vectorized
-
-# Exclude slow tests
-.venv/Scripts/python.exe -m pytest -m "not contract and not vectorized"
+# Exclude contract tests
+.venv/Scripts/python.exe -m pytest -m "not contract"
 
 # Run specific test file
 .venv/Scripts/python.exe -m pytest tests/test_cli.py -v
@@ -113,25 +149,25 @@ SERPER_API_KEY=...
 | Marker | Description | API Keys Required |
 |--------|-------------|-------------------|
 | (none) | Fast unit/integration tests | None |
-| `contract` | Tests against real APIs | ANTHROPIC_API_KEY, OPENAI_API_KEY, SERPER_API_KEY |
-| `vectorized` | Tests with real embeddings | OPENAI_API_KEY |
+| `contract` | Tests against real APIs | ANTHROPIC_API_KEY |
 | `slow` | Long-running tests | Varies |
 
 ### Key Fixtures (`tests/conftest.py`)
 
 - `temp_notes_root` - Creates temp directory with `.nb` folder
 - `temp_config` - Config with 3 test notebooks (daily, projects, work)
-- `mock_config` - Patches `get_config()` to return temp config
-- `mock_cli_config` - Like mock_config but with vector indexing disabled (faster)
+- `mock_config` - Points `nb.config` at the temp config (sets `_config` and patches
+  `load_config`; it deliberately does not replace `get_config`, because a module first
+  imported mid-test would capture the lambda and keep it for later tests)
+- `mock_cli_config` - Like mock_config, patched into the CLI modules
 - `create_note` - Factory for creating test notes
 - `indexed_note` - Factory that creates AND indexes a note
 - `fixed_today` - Fixes `date.today()` to 2025-11-28 for deterministic tests
-- `vectorized_config` - Config with vector indexing enabled (for contract tests)
 
 ### Skip Decorators
 
 ```python
-from conftest import requires_anthropic_key, requires_openai_key, requires_serper_key
+from conftest import requires_anthropic_key
 
 @pytest.mark.contract
 @requires_anthropic_key
@@ -145,8 +181,6 @@ def test_real_llm_call():
 API response parsing is tested against real captured responses in `tests/fixtures/`:
 - `anthropic_response.json` - Standard Claude response
 - `anthropic_tool_response.json` - Tool-calling response
-- `openai_response.json` - Standard GPT response
-- `serper_web_response.json` - Web search results
 
 ## Inbox (Raindrop.io Integration)
 
@@ -198,177 +232,150 @@ nb inbox pull              # Interactive: clip from all collections
 nb inbox pull --auto       # Clip all without prompting
 nb inbox pull -c research  # Only pull from 'research' collection
 nb inbox sync              # Sync tag/note changes from Raindrop
-nb inbox clear             # Archive all without clipping
+nb inbox clear             # Mark what's pending as handled in nb (Raindrop unchanged)
 nb inbox history           # Show clipping history
 ```
 
-## Notebook Sections
+## Notebooks
 
-Sections are subfolders within a notebook that provide hierarchical organization. They can be created by merging notebooks, linking external files, or simply placing notes in subdirectories.
+A notebook is a directory, registered by name in `config.yaml` (`path:`; omitted means
+`notes_root/<name>`). It can live anywhere, e.g. inside a code repo. `notes_root` is home base
+(config, index, the general `todo.md`), not the parent of every notebook.
 
-### Configuration
+- **Manifest** (`nb/core/manifest.py`): `.nb.toml` in the notebook directory holds `name`,
+  `ignore` globs and `[[members]]`. It is the source of truth for membership, so membership
+  survives an index rebuild. Written by `nb init` / `nb add` / `nb remove`.
+- **Native members**: every `*.md` under the directory, walked by `nb/core/walk.py`, which
+  skips hidden and build/dependency dirs plus `.gitignore`, `.nbignore` and manifest `ignore`
+  patterns (gitignore syntax via `pathspec`). Use `walk.notebook_markdown_files`, never a raw
+  `rglob`, or a notebook in a repo crawls `node_modules`/`.venv`.
+- **Reference members**: `[[members]]` entries (`nb add <path>`). `nb/core/links.py` exposes them
+  as `LinkedNoteConfig` with absolute paths (the old `linked_notes` table is gone). Files of any
+  type can be members: `.md`/`.txt` are indexed as-is, other formats (PDF, DOCX, HTML, ...) are
+  converted with all2md at index time (`nb/utils/convert.py`, extension check only, so scanning
+  stays cheap) and carry no todos. Directory members contribute their markdown files.
+  `index_all_notes` indexes changed members incrementally alongside native notes.
+- **Index paths**: `notes.path` is relative to `notes_root` when under it, else absolute
+  (`scanner.db_path`). Notebook and sections come from the registry
+  (`Config.notebook_for_path`, innermost directory wins), falling back to the first path
+  component for unregistered folders under `notes_root`.
+- **Sections** are subdirectories of the notebook, or a member's `section`.
 
-Sections can be configured in `config.yaml` with per-section settings:
+### Context resolution (`nb/core/context.py`)
 
-```yaml
-notebooks:
-  - name: projects
-    sections:
-      - name: archived
-        todo_exclude: true    # Hide this section's todos from `nb todo`
-      - name: vizier
-      - name: llmcli
-```
+Which notebook a command applies to: explicit `-n notebook[/section]`, else the working
+directory inside a notebook (section from the path), else inside a member's directory, else the
+default notebook (`default_notebook` in config, else `daily`, else the first). CLI commands use
+`nb.cli.utils.resolve_cli_context(notebook_opt)`, which fuzzy-matches `-n` first. `nb new` and
+`nb add` write to the context; `nb search` / `nb grep` search only the directory's notebook
+(not the default one) unless `-n` or `--all`.
 
-Sections are also auto-detected from subdirectory structure (e.g., a note at `projects/vizier/todo.md` is in section `vizier`).
-
-### Creating Sections
-
-- **Merge**: `nb notebooks merge myproject projects --section myproject` moves all notes into `projects/myproject/`
-- **Link**: `nb link add ~/repos/vizier projects/vizier` links external files into a section (see Linked Notes below)
-- **Manual**: Create a subfolder in a notebook directory; it becomes a section automatically
-
-### Filtering by Section
-
-Most listing commands support `--section / -S` and `--exclude-section / -xs` (both repeatable):
-
-```bash
-nb list projects --section vizier         # Notes in projects/vizier/
-nb todo -n projects -S vizier             # Todos from projects/vizier/
-nb todo -n projects -xs archived          # Todos excluding projects/archived/
-nb search "query" -S vizier               # Search within section
-nb grep "pattern" -S vizier               # Grep within section
-```
-
-The `notebook/section` shorthand is supported where notebooks are specified:
+### Commands
 
 ```bash
-nb todo -n projects/vizier                # Same as -n projects -S vizier
+nb init [name]                     # make the current directory a notebook (.nb.toml + register)
+nb add <path>... [-n nb/section] [-s section] [--copy] [--alias] [--no-recursive] [--no-sync]
+nb remove <name|path>              # drop a reference member (never deletes the file)
+nb notebooks                       # registry: path, member count, default, current (*)
+nb log --plain "text"              # append text without a timestamp (the old `nb add TEXT`)
+nb today [-n nb] [--all]           # the context notebook's daily (-s: + open todos from earlier dailies)
+nb week [-1] [-n nb] [--all]       # this (or an earlier) week's dailies, oldest first
 ```
 
-### Section Config (`SectionConfig`)
+`nb init` refuses inside an existing notebook (no nesting) and in `notes_root`; re-running it is
+a no-op; in a directory with an unregistered `.nb.toml` it re-registers it.
 
-- `name`: Subfolder name within the notebook
-- `todo_exclude`: If `true`, todos in this section are hidden from `nb todo` by default (still visible with `-n notebook/section`)
+### Todo scoping (`nb/core/todo_scope.py`)
 
-## Linked Notes
+There is no `todo_exclude` (old config keys are ignored): what `nb todo` shows follows the
+context. `plan_groups` gives **General** (the general list, `notes_root/todo.md`, source type
+`inbox`) first; then the current section, with the notebook's other sections collapsed
+to counts (`-e` expands); at a notebook's root, the whole notebook. Outside any notebook it shows
+the default notebook plus per-notebook counts; `--all` gives each notebook a group. A todo's
+section is its first directory below the notebook (`todo_section`), and `daily/` is not a
+section. `--note`, several `-n`, `-S` and `-xs` give the old flat listing (`_list_todos`).
+The CLI (`_list_scoped`'s `general`) drops the General group for an explicit `-n` and shows
+it alone for `-g`; `plan_groups` itself always returns it (the MCP `list_todos` keeps it).
+`-F` / `--files` prints either listing by source file instead of due-date buckets.
 
-Link external markdown files or directories (e.g., from repos) to index them alongside your notes. Both note content and todos are tracked.
+`nb todo add` (`add_target`): `-g` -> General; `--today` -> the context's daily; inside a
+notebook (cwd or `-n nb/section`) -> that directory's todo file (`todo_file_for`: an existing
+`todo.md`/`TODO.md`, else a new `todo.md`); outside any notebook -> General. In the `daily`
+notebook, adds go to today's daily.
 
-### Adding Links
+`nb todo triage` (`nb/cli/todos/triage.py`) walks General one item at a time (move / in progress / done /
+delete / skip), or with `-n notebook[/section]` that scope's open todos; it re-reads the list
+after every action. The TUI (`nb/tui/todos.py`) pins
+General in its Notebooks panel, groups rows by scope, and `m` moves a todo. Moving goes through
+`move_todo` / `move_todos_batch`, which also drop the old index rows.
 
-```bash
-nb link add <path> <notebook>                      # Link to a notebook
-nb link add ~/repos/vizier projects/vizier          # notebook/section shorthand
-nb link add ~/repos/vizier projects -s vizier       # Explicit --section
-nb link add ~/repos/vizier/TODO.md projects -a viz  # Custom alias
-nb link add ~/docs projects --no-recursive          # Don't scan subdirectories
-nb link add ~/work/tasks.md work --todo-exclude     # Hide todos from nb todo
-nb link add ~/docs work --no-sync                   # Don't sync completions back
-```
+## MCP server (`nb mcp` / `nb-mcp`, `nb/mcp/`)
 
-The `notebook` argument is required. When `--section` is used (or `notebook/section` syntax), the section is auto-created in the notebook config if it doesn't already exist.
+Stdio server for Claude Code and other MCP clients. `tools.py` holds the tool functions (thin
+adapters over `nb.core`), `register.py` the per-profile registration and the docstrings the
+agent reads, `tools_memory.py` the context plus `remember` / `read_note` / `list_notebooks`.
 
-### Managing Links
+- Scope like the CLI: the `notebook` argument, else the server's working directory, else the
+  default notebook (`tools._where`). Keep new tools on that helper.
+- `readable_notebooks` must apply to every tool, writes included.
+- Profiles: `full` (default) and `memory` (read tools + `remember`). A new write tool goes in
+  `WRITE_TOOLS`.
+- Return text for expected failures (raise `tools.ToolProblem`; `register._guard` turns it into
+  text). Log writes with `tools._log` (`.nb/mcp.log`).
+- stdout is the protocol: never print to it from server code paths.
+- Tests: `tests/test_mcp_tools.py` (including the real protocol through `fastmcp.Client`) and
+  `tests/test_mcp.py`.
 
-```bash
-nb link list                # Show all linked files with notebook, section, sync status
-nb link sync                # Re-scan and re-index all linked files
-nb link sync <alias>        # Re-scan a specific linked file
-nb link remove <alias>      # Stop tracking a linked file (doesn't delete source)
-nb link enable-sync <alias> # Enable syncing completions back to source
-nb link disable-sync <alias>
-nb link exclude-todos <alias>
-nb link include-todos <alias>
-```
+## Phone capture (`nb phone`, `nb/phone/`)
 
-### How It Works
+A Cloudflare Worker + D1 inbox (`nb/phone/worker`, plain JS, `node --test` there) holding text
+sent from a PWA form on the phone; `nb` pulls it and decides what each item becomes
+(`nb/phone/items.py`: plain -> General todo, `@nb[/section]` -> that todo file via
+`match_destination`, `n:`/Note -> the capture day's daily, bare link -> clip). Details in
+`nb/phone/README.md`.
 
-- Linked files are stored in the `linked_notes` DB table (not copied into notes_root)
-- Each link has an **alias** (defaults to filename/dirname), a target **notebook**, and optional **section**
-- On indexing, linked notes are inserted into the `notes` table with `external=1` and the specified notebook/section
-- Section assignment populates `note_sections` and `todo_sections` tables so `--section` filtering works
-- With `--sync` (default), completing a todo via `nb todo done` updates the source file
-- With `--todo-exclude`, todos are hidden from `nb todo` unless you filter by the notebook explicitly
+- **Write first, then ack** (`nb/phone/pull.py`), with a claim row in the `phone_items` state table
+  per item, so overlapping pulls (tray + CLI) never write twice. Keep that order.
+- `maybe_pull` runs at the start of `nb todo` / `nb today`: throttled (10 min), bounded (~1 s,
+  fetch in a thread), silent, and it leaves links alone. Keep it stdlib-only and cheap:
+  `client.py` imports urllib inside `_request`.
+- `nb phone deploy` drives `npx wrangler@4` (its own login) with a generated config in
+  `.nb/phone/`; the token goes up via `--secrets-file` and is saved to the env file.
+- Tests never reach a real Worker: `conftest.py` clears `NB_CAPTURE_*` for every test.
 
-### Data Model (`LinkedNoteConfig`)
+## Sync (`nb sync`, `nb/core/sync.py`)
 
-- `path`: Absolute path to external file or directory
-- `alias`: Short name for the link
-- `notebook`: Target notebook name (required)
-- `section`: Section within the notebook (optional)
-- `recursive`: For directories, scan subdirectories (default: `true`)
-- `todo_exclude`: Hide todos from `nb todo` (default: `false`)
-- `sync`: Sync todo completions back to source (default: `true`)
+`notes_root` as a git repository shared by several devices; design in `docs/design/sync.md`.
 
-## Multiplayer Notebooks (Shared notebooks + todo ownership)
-
-Share *some* notebooks with teammates over git without sharing your whole notes tree, and track
-who owns which todos. Roadmap item M5.
-
-**The model**: a *shared notebook* is an external notebook (`path:` outside `notes_root`) whose
-content lives inside a standalone git repo with a remote. `notes_root` stays private (need not be
-git). Config (`.nb/config.yaml`) is gitignored and per-machine, so each teammate registers shared
-notebooks independently. All git operations reuse `nb/core/git.py` parameterized by the repo
-*root* (derived via `find_repo_root`, which walks up to the enclosing `.git` — important when a
-notebook points at a `subdir` of a larger repo).
-
-Core: `nb/core/share.py` and `nb/core/team.py`. CLI: `nb/cli/share.py` and `nb/cli/team.py`.
-
-### Identity
-
-```bash
-nb team set --name "Thomas Villani" --handle thomas   # stored per-machine, never shared
-nb team whoami                                         # resolved identity (+ source)
-```
-
-Blank fields fall back to git `user.name` / `user.email`; `handle` is derived from name/email if
-unset (`nb/core/team.py::get_identity`). The handle powers `nb todo --mine`.
-
-### Todo ownership
-
-Assign a todo with `@owner(handle)` (alias `@for(handle)`) — parsed like `@due`/`@priority`:
-
-```
-- [ ] Ship the API @owner(federico) @due(friday) #backend
-```
-
-```bash
-nb todo --owner federico    # todos owned by federico
-nb todo --mine              # todos owned by you (your configured handle)
-```
-
-Stored in the `todos.owner` column (DB schema v20). Ownership matches on the `@owner()` token in
-todo *content*, so it is stable across machines without needing stable todo IDs.
-
-### Shared notebook commands
-
-```bash
-nb share init projectx --remote git@github.com:team/projectx.git  # promote an internal notebook
-nb share add <url> projectx                       # teammate clones into .nb/shared/projectx
-nb share add ~/repos/code projnotes --subdir docs # hang notes off an existing repo subdir
-nb share list                                     # shared notebooks + ahead/behind/dirty
-nb share status [notebook]                         # git status per shared notebook
-nb share sync [notebook]                           # commit local edits, pull+push, then re-index
-```
-
-`nb share sync` commits working-tree changes first (shared notebooks are edited directly), then
-pulls/pushes, then re-indexes that notebook (`remove_deleted_notes` + `index_all_notes(force=True)`).
-Merge conflicts are isolated per-notebook (one failure does not abort the others); on conflict it
-prints manual-resolution steps.
-
-### Data model additions
-
-- `NotebookConfig.shared: bool` — marks a multiplayer notebook.
-- `NotebookConfig.subdir: str | None` — content dir relative to the repo root (the repo root may be
-  an ancestor of `path`).
-- `TeamConfig(name, handle, email)` — per-machine identity (`config.team`).
-- `Todo.owner: str | None` — assignee handle.
-
-**Deferred** (not yet built): `@mention`→auto-todo, `nb share blame`, section-level conflict-aware
-merge, and `nb share digest`.
+- Files are opted in by `select_files` (type, size, the manifest's `sync` patterns), never
+  `git add -A`: home base also holds gigabytes of data. A tracked file stays tracked whatever the
+  rules say, since untracking it would delete it on the other devices.
+- `.git/info/exclude` is `*`, and git overwrites excluded files in a merge without asking, so keep
+  `_check_collisions` before every merge.
+- Conflicts are found with `git merge-tree` before the working tree is touched. Only `todo.md` and
+  dailies merge with `union`.
+- Tests (`tests/test_sync.py`) use two roots and a local bare repository, never a network remote.
 
 ## Audio Recording (`nb record`)
+
+**Where transcripts go** (`nb/cli/record.py`): `resolve_transcript_target(-n)` gives a
+`TranscriptTarget` (notebook + optional section) from `-n notebook[/section]`, else the working
+directory's notebook and section, else None, and the caller asks (`ask_transcript_target`, Enter =
+default notebook; without a terminal the default is used silently). `nb record start` resolves it
+before recording and asks only after it stops; `record transcribe`/`recover` and `nb transcribe`
+ask before uploading. All four write through `_write_transcript_note`. The note is
+`<target dir>/<recording id>.md`; audio and JSON stay in `.nb/recordings/`. `nb transcribe` takes
+any format Deepgram reads (audio or video), dates the note by the file's mtime, never overwrites
+(`-2`, `-3`), and summarizes by default like `nb record`.
+
+**Recording screen** (`nb/tui/recording.py`, `RecordingScreen`): timer, live mic/system meters
+(`RecordingSession.live_levels()`, which only peeks at the newest buffered chunk; never do audio
+math under `_buffer_lock`), a "no signal" warning, the setup details, and the notes box (autofocused,
+Ctrl+S stops). Notes are saved while typing to `.nb/recordings/<id>.notes.md`, and
+`_write_transcript_note` reads that file when it isn't handed notes, so `record transcribe`,
+`recover` and a retry after a failed upload keep them. They go into the note verbatim (only blank
+lines at the ends are trimmed). Test the screen headlessly with `wijjit.testing.WijjitHarness`
+(`tests/test_recording_widget.py`); anything printed before the screen opens is hidden behind it.
 
 `nb/recorder/audio.py` captures the mic and system audio into a stereo WAV
 (**left = mic, right = system audio**), which `nb record start` then sends to Deepgram.
@@ -423,6 +430,18 @@ scaling each channel independently. Two deliberate choices:
 
 Channels below `_SILENT_RMS` are left untouched — amplifying a dead source by 20× produces
 full-scale hiss that wrecks transcription.
+
+## Docs (`nb/docs/`, `nb help`)
+
+The manual is markdown in `nb/docs/`, shipped in the package; `nb help` shows it with all2md's
+terminal viewer (`nb/cli/manual.py`), and `mkdocs.yml` builds a site from the same folder.
+
+- A new page goes in `manual.PAGES` and the mkdocs `nav`, in the same order.
+- Link between pages as `[text](page.md)` or `page.md#heading-slug`; the fragment must name one
+  heading in the whole manual, since `nb help` joins the pages into one document.
+- `nb/docs/commands.md` is generated: after changing any command's help, run
+  `.venv/Scripts/python.exe -m nb.cli.docs_ref`. `tests/test_docs.py` checks all of this.
+- The design records (`simplification.md`, `release-1.0.md`) are in `docs/design/`.
 
 ## Code Style
 

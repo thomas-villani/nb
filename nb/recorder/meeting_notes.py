@@ -59,8 +59,6 @@ def generate_meeting_notes(transcript_text: str) -> str | None:
             ],
             system=MEETING_NOTES_SYSTEM_PROMPT,
             use_smart_model=False,  # Use fast model (Haiku)
-            max_tokens=2048,
-            temperature=0.3,
         )
         return response.content
     except LLMAPIError as e:

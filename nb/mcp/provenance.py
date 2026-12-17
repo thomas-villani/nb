@@ -54,6 +54,17 @@ def ensure_agent_frontmatter(text: str) -> str:
     return frontmatter.dumps(post)
 
 
+def mark_agent_note(text: str, client: str) -> str:
+    """Frontmatter for a note an agent created (`new_note`): ``source: agent``,
+    ``nb_managed: mcp`` and the client, so agent-written notes stay findable and
+    reviewable. Unlike memories, no tags are added: it's ordinary project material."""
+    post = frontmatter.loads(text)
+    for key, value in AGENT_FRONTMATTER.items():
+        post[key] = value
+    post["agent_client"] = client
+    return frontmatter.dumps(post) + "\n"
+
+
 def build_memory_block(
     content: str,
     client: str,

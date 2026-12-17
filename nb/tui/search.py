@@ -46,7 +46,6 @@ def run_interactive_search(
     initial_query: str = "",
     initial_notebook: str | None = None,
     initial_tag: str | None = None,
-    search_type: str = "hybrid",
 ) -> None:
     """Run the interactive search TUI.
 
@@ -54,7 +53,6 @@ def run_interactive_search(
         initial_query: Initial search query.
         initial_notebook: Initial notebook filter.
         initial_tag: Initial tag filter.
-        search_type: Search type (hybrid, vector, keyword).
 
     """
     from nb.tui.stream import display_note_stream
@@ -71,7 +69,6 @@ def run_interactive_search(
         initial_state={
             # Search state
             "query": initial_query,
-            "search_type": search_type,
             "results": [],
             # Filter state
             "notebook_filter": initial_notebook or "All",
@@ -124,7 +121,6 @@ def run_interactive_search(
             filters = None
 
         recency_boost = 0.3 if app.state.get("recency_boost") else 0.0
-        search_type_param = app.state.get("search_type", "hybrid")
 
         # Show searching state
         app.state["is_searching"] = True
@@ -137,11 +133,9 @@ def run_interactive_search(
             results = await asyncio.to_thread(
                 search.search,
                 query,
-                search_type=search_type_param,
                 k=50,
                 filters=filters,
                 recency_boost=recency_boost,
-                score_threshold=0.3,
             )
 
             app.state["results"] = results
@@ -249,13 +243,6 @@ def run_interactive_search(
             if not result_options:
                 result_options = [{"value": "_empty", "label": "(No results)"}]
 
-            # Search type options for radio group
-            search_type_options = [
-                {"value": "hybrid", "label": "Hybrid"},
-                {"value": "vector", "label": "Semantic"},
-                {"value": "keyword", "label": "Keyword"},
-            ]
-
             # Compute results title
             results_title = f"Results ({result_count})"
 
@@ -265,7 +252,6 @@ def run_interactive_search(
                 "result_options": result_options,
                 "result_count": result_count,
                 "results_title": results_title,
-                "search_type_options": search_type_options,
                 "preview_content": preview_content,
                 "preview_title": preview_title,
                 "preview_metadata": preview_metadata,
@@ -287,7 +273,6 @@ def run_interactive_search(
         {# Search bar with spinner #}
 
         {% hstack %}
-            {% radiogroup id="search_type" orientation="vertical" options=search_type_options %}{% endradiogroup %}
             {% checkbox id="recency_boost" %}Recency boost{% endcheckbox %}
         {% endhstack %}
 

@@ -84,7 +84,8 @@ def test_capture_todo_to_daily(mock_config, fixed_today) -> None:
     files = list(daily.rglob("*.md"))
     assert files, "expected a daily note to be created"
     content = files[0].read_text(encoding="utf-8")
-    assert "- [ ] buy milk @due(friday) #errand" in content
+    # fixed_today is Friday 2025-11-28: "friday" typed on a Friday means today
+    assert "- [ ] buy milk @due(2025-11-28) #errand" in content
 
 
 def test_capture_todo_to_notebook(mock_config) -> None:
@@ -94,7 +95,7 @@ def test_capture_todo_to_notebook(mock_config) -> None:
     summary = capture_text("ship the thing", notebook="projects")
 
     assert summary == f"Added todo to projects/{today}.md"
-    note = mock_config.notes_root / "projects" / f"{today}.md"
+    note = mock_config.notes_root / "projects" / "daily" / f"{today}.md"
     assert note.exists()
     assert "- [ ] ship the thing" in note.read_text(encoding="utf-8")
 

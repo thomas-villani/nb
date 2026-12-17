@@ -2,24 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-
-
-@dataclass
-class SectionConfig:
-    """Configuration for a section (subfolder) within a notebook.
-
-    Sections are created when merging a notebook into another with --section,
-    or can be manually configured. Each section can override notebook-level settings
-    like todo_exclude.
-    """
-
-    name: str
-    todo_exclude: bool = (
-        False  # If True, exclude this section from `nb todo` by default
-    )
 
 
 @dataclass
@@ -27,93 +13,33 @@ class NotebookConfig:
     """Configuration for a notebook."""
 
     name: str
-    date_based: str | bool = False  # False/"none", True/"daily", or "weekly"
-    todo_exclude: bool = False  # If True, exclude from `nb todo` by default
-    path: Path | None = None  # External path (None = inside notes_root)
+    path: Path | None = None  # Notebook directory (None = notes_root/name)
     color: str | None = None  # Display color (e.g., "blue", "green", "#ff5500")
     icon: str | None = None  # Display icon/emoji (e.g., "📝", "🔧")
-    template: str | None = None  # Default template name for new notes
-    sections: list[SectionConfig] = field(default_factory=list)  # Per-section settings
-    shared: bool = False  # If True, this is a multiplayer notebook synced over git
-    subdir: str | None = None  # For shared notebooks: content dir relative to repo root
 
     @property
     def is_external(self) -> bool:
         """Check if this notebook is external (outside notes_root)."""
         return self.path is not None
 
-    @property
-    def date_mode(self) -> str:
-        """Return normalized date mode: 'none', 'daily', or 'weekly'.
-
-        Handles backward compatibility:
-        - False/None/"none" -> "none" (flat structure)
-        - True/"daily" -> "daily" (one file per day)
-        - "weekly" -> "weekly" (one file per week with daily sections)
-        """
-        if (
-            self.date_based is False
-            or self.date_based is None
-            or self.date_based == "none"
-        ):
-            return "none"
-        if self.date_based is True or self.date_based == "daily":
-            return "daily"
-        if self.date_based == "weekly":
-            return "weekly"
-        return "none"
-
-
-@dataclass
-class LinkedTodoConfig:
-    """Configuration for a linked external todo file."""
-
-    path: Path
-    alias: str
-    sync: bool = True
-
 
 @dataclass
 class LinkedNoteConfig:
-    """Configuration for a linked external note file or directory."""
+    """A notebook's reference member (from `.nb.toml`), with its path resolved."""
 
     path: Path
     alias: str
     notebook: str  # Target notebook name (required)
     recursive: bool = True  # For directories, scan recursively
-    todo_exclude: bool = (
-        False  # Exclude todos from nb todo (unless explicitly requested)
-    )
     sync: bool = True  # Sync todo completions back to source file
     section: str | None = None  # Section within the notebook
 
 
 @dataclass
-class EmbeddingsConfig:
-    """Configuration for embedding generation (localvectordb).
-
-    API key is loaded from OPENAI_API_KEY environment variable when using OpenAI provider.
-    """
-
-    provider: str = "ollama"  # "ollama" or "openai"
-    model: str = "nomic-embed-text"
-    base_url: str | None = None  # For custom Ollama endpoint
-    api_key: str | None = None  # Loaded from OPENAI_API_KEY env var (not config)
-    chunk_size: int = 500  # Max tokens per chunk
-    chunking_method: str = "paragraphs"  # sentences, tokens, paragraphs, sections
-
-
-@dataclass
 class SearchConfig:
-    """Configuration for search behavior.
+    """Configuration for search behavior."""
 
-    Serper API key is loaded from SERPER_API_KEY environment variable.
-    """
-
-    vector_weight: float = 0.7  # Hybrid search: 0=keyword only, 1=vector only
-    score_threshold: float = 0.2  # Minimum score to show results
     recency_decay_days: int = 30  # Half-life for recency boost
-    serper_api_key: str | None = None  # Loaded from SERPER_API_KEY env var (not config)
 
 
 @dataclass
@@ -224,67 +150,40 @@ class InboxConfig:
 
 
 @dataclass
-class GitConfig:
-    """Configuration for git integration."""
-
-    enabled: bool = False  # Master switch for git integration
-    auto_commit: bool = True  # Auto-commit after note changes
-    commit_message_template: str = (
-        "Update {path}"  # Supports {path}, {notebook}, {title}, {date}
-    )
-
-
-@dataclass
-class TeamConfig:
-    """Identity for multiplayer/shared notebooks.
-
-    Used to attribute todos (`@owner(handle)`) and resolve `nb todo --mine`.
-    Stored per-machine in the gitignored .nb/config.yaml — never shared.
-    Blank fields fall back to git user.name / user.email at resolution time
-    (see nb/core/team.py::get_identity).
-    """
-
-    name: str | None = None  # Display name (e.g. "Thomas Villani")
-    handle: str | None = None  # Short handle used in @owner() (e.g. "thomas")
-    email: str | None = None  # Email, for attribution
-
-
-@dataclass
 class LLMModelConfig:
     """Configuration for LLM model selection per use case."""
 
-    smart: str = "claude-sonnet-4-5"  # For complex tasks (planning, analysis)
-    fast: str = "claude-haiku-4-5"  # For simple tasks (extraction, quick queries)
+    smart: str = "claude-sonnet-5-5"  # For complex tasks (planning, analysis)
+    fast: str = "claude-haiku-5-5"  # For simple tasks (extraction, quick queries)
 
 
 @dataclass
 class LLMConfig:
-    """Configuration for LLM integration.
+    """Configuration for LLM integration (Anthropic Claude, via direct REST calls).
 
-    Supports Anthropic (Claude) and OpenAI APIs via direct REST calls.
-    API key is loaded from ANTHROPIC_API_KEY or OPENAI_API_KEY environment variable
-    (based on provider setting).
+    API key is loaded from the ANTHROPIC_API_KEY environment variable.
     """
 
-    provider: str = "anthropic"  # anthropic, openai
     models: LLMModelConfig = field(default_factory=LLMModelConfig)
     api_key: str | None = None  # Loaded from env var (not config)
     base_url: str | None = None  # Custom API endpoint (e.g., for proxies)
-    max_tokens: int = 4096  # Max tokens in response
-    temperature: float = 0.7  # Sampling temperature
+    max_tokens: int = 16000  # Ceiling on response tokens (thinking counts toward it)
+    temperature: float | None = (
+        None  # Unset by default: current Claude models reject custom sampling
+    )
     system_prompt: str | None = None  # Global system prompt for all AI commands
 
 
 @dataclass
 class McpConfig:
-    """Settings for the MCP memory server (`nb serve --mcp`).
+    """Settings for the MCP memory server (`nb-mcp`).
 
     Exposes an `nb` notes store as cross-tool memory over the Model Context
     Protocol. See etc/mcp-memory-spec.md.
     """
 
     memory_notebook: str = "memory"  # default sink for remember()
-    profile: str = "memory"  # memory | full (only "memory" honored currently)
+    profile: str = "full"  # full (every tool) | memory (read tools + remember)
     readable_notebooks: list[str] = field(default_factory=list)  # [] => all notebooks
     recall_recency_boost: float = 0.3  # passed to NoteSearch.search recency_boost
     recall_default_limit: int = 6  # default number of passages returned by recall
@@ -376,28 +275,26 @@ class Config:
     env_file: Path | None = None  # Custom .env file path (default: .nb/.env)
     notebooks: list[NotebookConfig] = field(
         default_factory=lambda: [
-            NotebookConfig(name="daily", date_based=True),
-            NotebookConfig(name="projects", date_based=False),
-            NotebookConfig(name="work", date_based=False),
-            NotebookConfig(name="personal", date_based=False),
+            NotebookConfig(name="daily"),
+            NotebookConfig(name="projects"),
+            NotebookConfig(name="work"),
+            NotebookConfig(name="personal"),
         ]
     )
     todo_views: list[TodoViewConfig] = field(default_factory=list)
     kanban_boards: list[KanbanBoardConfig] = field(default_factory=list)
-    embeddings: EmbeddingsConfig = field(default_factory=EmbeddingsConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
     todo: TodoConfig = field(default_factory=TodoConfig)
     recorder: RecorderConfig = field(default_factory=RecorderConfig)
     clip: ClipConfig = field(default_factory=ClipConfig)
     inbox: InboxConfig = field(default_factory=InboxConfig)
-    git: GitConfig = field(default_factory=GitConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
     mcp: McpConfig = field(default_factory=McpConfig)
-    team: TeamConfig = field(default_factory=TeamConfig)
     date_format: str = "%Y-%m-%d"
     time_format: str = "%H:%M"
     daily_title_format: str = "%A, %B %d, %Y"  # e.g., "Friday, November 28, 2025"
     week_start_day: str = "monday"  # monday or sunday
+    default_notebook: str | None = None  # Where context-free commands land
 
     def get_todo_view(self, name: str) -> TodoViewConfig | None:
         """Get a todo view configuration by name."""
@@ -432,19 +329,6 @@ class Config:
         """Get list of notebook names."""
         return [nb.name for nb in self.notebooks]
 
-    def excluded_notebooks(self) -> list[str]:
-        """Get list of notebooks excluded from todo by default."""
-        return [nb.name for nb in self.notebooks if nb.todo_exclude]
-
-    def excluded_sections(self) -> list[tuple[str, str]]:
-        """Get list of (notebook, section) pairs excluded from todo by default."""
-        result = []
-        for nb in self.notebooks:
-            for sec in nb.sections:
-                if sec.todo_exclude:
-                    result.append((nb.name, sec.name))
-        return result
-
     def get_notebook_path(self, name: str) -> Path | None:
         """Get the filesystem path for a notebook.
 
@@ -458,6 +342,52 @@ class Config:
         if nb.path is not None:
             return nb.path
         return self.notes_root / name
+
+    def notebook_root(self, nb: NotebookConfig) -> Path:
+        """Directory of notebook NB."""
+        return nb.path if nb.path is not None else self.notes_root / nb.name
+
+    def notebook_dir(self, name: str) -> Path:
+        """Directory of the notebook called NAME (notes_root/NAME if unregistered)."""
+        nb = self.get_notebook(name)
+        return self.notebook_root(nb) if nb is not None else self.notes_root / name
+
+    def notebook_for_path(self, path: Path) -> tuple[NotebookConfig, Path] | None:
+        """The notebook whose directory contains PATH, and PATH relative to it.
+
+        PATH may be absolute or relative to notes_root. With nested notebook
+        directories, the innermost one wins.
+        """
+        if not path.is_absolute():
+            path = self.notes_root / path
+        # String prefixes, not Path.relative_to: this runs per todo/file in listings
+        # and scans, and relative_to is slow on Windows. normcase keeps lengths, so
+        # offsets into the normalized string are valid for the original.
+        raw = str(path)
+        norm = os.path.normcase(raw)
+        best: tuple[NotebookConfig, Path] | None = None
+        best_len = -1
+        for nb in self.notebooks:
+            root = os.path.normcase(str(self.notebook_root(nb))).rstrip("\\/")
+            if norm == root:
+                rel = Path()
+            elif norm.startswith(root) and norm[len(root)] in "\\/":
+                rel = Path(raw[len(root) + 1 :])
+            else:
+                continue
+            if len(root) > best_len:  # innermost notebook wins
+                best, best_len = (nb, rel), len(root)
+        return best
+
+    def effective_default_notebook(self) -> str | None:
+        """The notebook context-free commands use: the configured default, else
+        `daily` if registered, else the first notebook."""
+        names = self.notebook_names()
+        if self.default_notebook in names:
+            return self.default_notebook
+        if "daily" in names:
+            return "daily"
+        return names[0] if names else None
 
     def external_notebooks(self) -> list[NotebookConfig]:
         """Get list of external notebooks."""
@@ -478,16 +408,6 @@ class Config:
         """Return path to config file."""
         return self.nb_dir / "config.yaml"
 
-    @property
-    def vectors_path(self) -> Path:
-        """Return path to localvectordb vectors directory."""
-        return self.nb_dir / "vectors"
-
-    @property
-    def attachments_path(self) -> Path:
-        """Return path to attachments directory."""
-        return self.nb_dir / "attachments"
-
 
 # Default configuration values
 DEFAULT_NOTES_ROOT = Path.home() / "notes"
@@ -503,46 +423,27 @@ notes_root: ~/notes
 # Editor to use (uses $EDITOR if set, otherwise this value)
 editor: micro
 
-# Notebook directories (created under notes_root)
-# Set date_based: true or "daily" for YYYY/Week/YYYY-MM-DD.md (one file per day)
-# Set date_based: "weekly" for YYYY/Week.md (one file per week with daily sections)
-# Set todo_exclude: true to exclude from `nb todo` by default
+# Notebook registry. Each notebook keeps its dailies in <notebook>/daily/YYYY-MM-DD.md
+# (the notebook named "daily" holds them at its root).
 # Set path: to use an external directory as a notebook
 # Set color: to customize display color (e.g., blue, green, #ff5500)
 # Set icon: to add an emoji/icon prefix (e.g., 📝, 🔧)
 notebooks:
   - name: daily
-    date_based: true     # Uses date-organized structure
     icon: 📅
   - name: projects
-    date_based: false
     color: cyan
     icon: 🔧
   - name: work
-    date_based: true
     color: blue
   - name: personal
-    date_based: true
-    todo_exclude: true
     color: green
   # External notebook example:
   # - name: obsidian
   #   path: ~/Documents/Obsidian/vault
-  #   date_based: false
-
-# Embedding configuration for semantic search
-embeddings:
-  provider: ollama    # "ollama" or "openai"
-  model: nomic-embed-text
-  chunk_size: 500     # Max tokens per chunk (smaller = more precise search)
-  chunking_method: paragraphs  # sentences, tokens, paragraphs, sections
-  # base_url: http://localhost:11434  # Optional: custom Ollama endpoint
-  # api_key: null  # Required for OpenAI
 
 # Search behavior
 search:
-  vector_weight: 0.7      # Hybrid search balance (0=keyword only, 1=vector only)
-  score_threshold: 0.2    # Minimum score to show results
   recency_decay_days: 30  # Half-life in days for recency boost
 
 # Todo behavior
@@ -556,4 +457,8 @@ date_format: "%Y-%m-%d"
 time_format: "%H:%M"
 daily_title_format: "%A, %B %d, %Y"  # e.g., "Friday, November 28, 2025"
 week_start_day: monday  # monday or sunday
+
+# Where commands land when run outside any notebook directory
+# (default: daily, else the first notebook)
+# default_notebook: daily
 """

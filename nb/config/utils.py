@@ -15,13 +15,6 @@ CONFIGURABLE_SETTINGS = {
     "time_format": "Time display format (e.g., %H:%M)",
     "daily_title_format": "Daily note title format (e.g., %A, %B %d, %Y)",
     "week_start_day": "First day of week (monday or sunday)",
-    "embeddings.provider": "Embeddings provider (ollama or openai)",
-    "embeddings.model": "Embeddings model name (e.g., nomic-embed-text)",
-    "embeddings.base_url": "Custom embeddings API endpoint URL",
-    "embeddings.chunk_size": "Max tokens per chunk (e.g., 500)",
-    "embeddings.chunking_method": "Chunking method (sentences, tokens, paragraphs, sections)",
-    "search.vector_weight": "Hybrid search balance: 0=keyword, 1=vector (default 0.7)",
-    "search.score_threshold": "Minimum score to show search results (default 0.2)",
     "search.recency_decay_days": "Half-life in days for recency boost (default 30)",
     "todo.default_sort": "Default sort order (source, tag, priority, created)",
     "todo.inbox_file": "Name of inbox file in notes_root (default todo.md)",
@@ -35,20 +28,16 @@ CONFIGURABLE_SETTINGS = {
     "inbox.auto_summarize": "Auto-generate AI summary when clipping (true/false, default: true)",
     "inbox.raindrop.collection": "Raindrop collection to pull from (default: nb-inbox)",
     "inbox.raindrop.auto_archive": "Move items to archive after clipping (true/false)",
-    "git.enabled": "Enable git integration (true/false)",
-    "git.auto_commit": "Auto-commit after note changes (true/false)",
-    "git.commit_message_template": "Commit message template (supports {path}, {notebook}, {title}, {date})",
-    "llm.provider": "LLM provider (anthropic or openai)",
-    "llm.models.smart": "Model for complex tasks (e.g., claude-sonnet-4-5)",
-    "llm.models.fast": "Model for simple tasks (e.g., claude-haiku-4-5)",
+    "llm.models.smart": "Model for complex tasks (e.g., claude-sonnet-5-5)",
+    "llm.models.fast": "Model for simple tasks (e.g., claude-haiku-5-5)",
     "llm.base_url": "Custom API endpoint URL (for proxies)",
     "llm.max_tokens": "Max tokens in LLM response (default 4096)",
-    "llm.temperature": "Sampling temperature (0.0-1.0, default 0.7)",
+    "llm.temperature": "Sampling temperature (unset by default; newer Claude models reject it)",
     "llm.system_prompt": "Global system prompt for AI commands",
     "mcp.memory_notebook": "Default notebook for MCP remember() writes (default: memory)",
-    "mcp.profile": "MCP tool profile (memory or full; default: memory)",
-    "mcp.recall_recency_boost": "Recency boost for MCP recall (0.0-1.0, default 0.3)",
-    "mcp.recall_default_limit": "Default number of passages returned by MCP recall (default 6)",
+    "mcp.profile": "MCP tools: full (default) or memory (read tools + remember)",
+    "mcp.recall_recency_boost": "Recency boost for MCP search (0.0-1.0, default 0.3)",
+    "mcp.recall_default_limit": "Default number of results from MCP search (default 6)",
     "mcp.log_writes": "Log MCP agent writes to .nb/mcp.log (true/false)",
 }
 
@@ -56,9 +45,6 @@ CONFIGURABLE_SETTINGS = {
 NOTEBOOK_SETTINGS = {
     "color": "Display color (e.g., blue, green, #ff5500)",
     "icon": "Display icon/emoji (e.g., 📝, 🔧, or name like 'wrench')",
-    "date_based": "Date organization: none, daily (one file per day), or weekly (one file per week)",
-    "todo_exclude": "Exclude from nb todo by default (true/false)",
-    "template": "Default template name for new notes",
 }
 
 # Map of emoji names to emoji characters for convenient CLI input
@@ -146,41 +132,6 @@ def parse_bool_strict(value: str, setting_name: str) -> bool:
     )
 
 
-def parse_date_based(value: str, setting_name: str) -> str | bool:
-    """Parse a notebook's date_based setting.
-
-    Accepts the mode names ("none", "daily", "weekly") as well as booleans,
-    normalizing to the values NotebookConfig.date_mode understands.
-
-    Args:
-        value: String value to parse
-        setting_name: Name of the setting (for error messages)
-
-    Returns:
-        False for flat, True for daily, or "weekly" for weekly notebooks.
-
-    Raises:
-        ValueError: If the value is not a recognized mode or boolean string.
-
-    """
-    lower = value.lower()
-    if lower == "weekly":
-        return "weekly"
-    if lower == "daily":
-        return True
-    if lower == "none":
-        return False
-    try:
-        return parse_bool_strict(value, setting_name)
-    except ValueError:
-        valid = ", ".join(
-            ("none", "daily", "weekly") + BOOL_TRUE_VALUES + BOOL_FALSE_VALUES
-        )
-        raise ValueError(
-            f"Invalid date mode '{value}' for {setting_name}. Valid: {valid}"
-        ) from None
-
-
 # Valid Rich color names (standard + bright variants)
 VALID_COLORS = {
     # Standard colors
@@ -246,7 +197,7 @@ def get_config_value(key: str) -> Any:
     """Get a config value by dot-notation key.
 
     Args:
-        key: Configuration key (e.g., 'editor', 'embeddings.provider',
+        key: Configuration key (e.g., 'editor', 'search.recency_decay_days',
              'notebook.daily.color')
 
     Returns:
@@ -275,11 +226,6 @@ def get_config_value(key: str) -> Any:
             return config.week_start_day
         elif key == "notes_root":
             return str(config.notes_root)
-    elif parts[0] == "embeddings" and len(parts) == 2:
-        # Embeddings setting
-        attr = parts[1]
-        if hasattr(config.embeddings, attr):
-            return getattr(config.embeddings, attr)
     elif parts[0] == "search" and len(parts) == 2:
         # Search setting
         attr = parts[1]
@@ -310,11 +256,6 @@ def get_config_value(key: str) -> Any:
         attr = parts[2]
         if hasattr(config.inbox.raindrop, attr):
             return getattr(config.inbox.raindrop, attr)
-    elif parts[0] == "git" and len(parts) == 2:
-        # Git setting
-        attr = parts[1]
-        if hasattr(config.git, attr):
-            return getattr(config.git, attr)
     elif parts[0] == "llm" and len(parts) == 2:
         # LLM setting
         attr = parts[1]
@@ -344,7 +285,7 @@ def set_config_value(key: str, value: str) -> bool:
     """Set a config value by dot-notation key.
 
     Args:
-        key: Configuration key (e.g., 'editor', 'embeddings.provider',
+        key: Configuration key (e.g., 'editor', 'search.recency_decay_days',
              'notebook.daily.color')
         value: Value to set (use empty string or 'none' to clear)
 
@@ -386,55 +327,10 @@ def set_config_value(key: str, value: str) -> bool:
             config.week_start_day = value.lower()
         else:
             return False
-    elif parts[0] == "embeddings" and len(parts) == 2:
-        # Embeddings setting (api_key not configurable - use env var)
-        attr = parts[1]
-        if attr in ("provider", "model", "base_url"):
-            setattr(config.embeddings, attr, value if value else None)
-        elif attr == "chunk_size":
-            try:
-                config.embeddings.chunk_size = int(value)
-            except ValueError:
-                raise ValueError(
-                    f"chunk_size must be an integer, got '{value}'"
-                ) from None
-        elif attr == "chunking_method":
-            valid_methods = ("sentences", "tokens", "paragraphs", "sections")
-            if value not in valid_methods:
-                raise ValueError(
-                    f"chunking_method must be one of: {', '.join(valid_methods)}"
-                )
-            config.embeddings.chunking_method = value
-        else:
-            return False
     elif parts[0] == "search" and len(parts) == 2:
         # Search setting
         attr = parts[1]
-        if attr == "vector_weight":
-            try:
-                weight = float(value)
-                if not 0 <= weight <= 1:
-                    raise ValueError("vector_weight must be between 0 and 1")
-                config.search.vector_weight = weight
-            except ValueError as e:
-                if "could not convert" in str(e).lower():
-                    raise ValueError(
-                        f"vector_weight must be a number, got '{value}'"
-                    ) from None
-                raise
-        elif attr == "score_threshold":
-            try:
-                threshold = float(value)
-                if not 0 <= threshold <= 1:
-                    raise ValueError("score_threshold must be between 0 and 1")
-                config.search.score_threshold = threshold
-            except ValueError as e:
-                if "could not convert" in str(e).lower():
-                    raise ValueError(
-                        f"score_threshold must be a number, got '{value}'"
-                    ) from None
-                raise
-        elif attr == "recency_decay_days":
+        if attr == "recency_decay_days":
             try:
                 days = int(value)
                 if days < 1:
@@ -523,28 +419,10 @@ def set_config_value(key: str, value: str) -> bool:
             )
         else:
             return False
-    elif parts[0] == "git" and len(parts) == 2:
-        # Git setting
-        attr = parts[1]
-        if attr == "enabled":
-            config.git.enabled = parse_bool_strict(value, "git.enabled")
-        elif attr == "auto_commit":
-            config.git.auto_commit = parse_bool_strict(value, "git.auto_commit")
-        elif attr == "commit_message_template":
-            config.git.commit_message_template = value if value else "Update {path}"
-        else:
-            return False
     elif parts[0] == "llm" and len(parts) == 2:
         # LLM setting
         attr = parts[1]
-        if attr == "provider":
-            valid_providers = ("anthropic", "openai")
-            if value not in valid_providers:
-                raise ValueError(
-                    f"llm.provider must be one of: {', '.join(valid_providers)}"
-                )
-            config.llm.provider = value
-        elif attr == "base_url":
+        if attr == "base_url":
             config.llm.base_url = value if value else None
         elif attr == "max_tokens":
             try:
@@ -559,6 +437,11 @@ def set_config_value(key: str, value: str) -> bool:
                     ) from None
                 raise
         elif attr == "temperature":
+            if value.lower() in ("", "none"):
+                config.llm.temperature = None
+                save_config(config)
+                reset_config()
+                return True
             try:
                 temp = float(value)
                 if not 0 <= temp <= 2:
@@ -632,13 +515,7 @@ def set_config_value(key: str, value: str) -> bool:
         if setting not in NOTEBOOK_SETTINGS:
             return False
 
-        if setting == "date_based":
-            nb.date_based = parse_date_based(value, f"notebook.{nb_name}.date_based")
-        elif setting == "todo_exclude":
-            nb.todo_exclude = parse_bool_strict(
-                value, f"notebook.{nb_name}.todo_exclude"
-            )
-        elif setting == "color":
+        if setting == "color":
             # Validate and set color
             if value.lower() in ("", "none"):
                 nb.color = None
@@ -653,12 +530,6 @@ def set_config_value(key: str, value: str) -> bool:
                 nb.icon = None
             else:
                 nb.icon = resolve_emoji(value)
-        elif setting == "template":
-            # Set default template name
-            if value.lower() in ("", "none"):
-                nb.template = None
-            else:
-                nb.template = value
     else:
         return False
 

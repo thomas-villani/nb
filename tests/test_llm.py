@@ -9,7 +9,6 @@ import pytest
 from nb.config import LLMConfig, LLMModelConfig
 from nb.core.llm import (
     ANTHROPIC_API_URL,
-    OPENAI_API_URL,
     LLMAPIError,
     LLMClient,
     LLMConfigError,
@@ -67,13 +66,13 @@ class TestLLMClientValidation:
     """Tests for LLMClient configuration validation."""
 
     def test_missing_api_key_raises(self):
-        config = LLMConfig(provider="anthropic", api_key=None)
+        config = LLMConfig(api_key=None)
 
         with pytest.raises(LLMConfigError, match="No API key configured"):
             LLMClient(config)
 
     def test_valid_config_creates_client(self):
-        config = LLMConfig(provider="anthropic", api_key="test-key")
+        config = LLMConfig(api_key="test-key")
 
         client = LLMClient(config)
         assert client.config == config
@@ -85,7 +84,6 @@ class TestLLMClientAnthropicRequests:
     @pytest.fixture
     def anthropic_client(self):
         config = LLMConfig(
-            provider="anthropic",
             api_key="test-key",
             max_tokens=1000,
             temperature=0.5,
@@ -124,46 +122,12 @@ class TestLLMClientAnthropicRequests:
         assert body["stream"] is True
 
 
-class TestLLMClientOpenAIRequests:
-    """Tests for OpenAI API request building."""
-
-    @pytest.fixture
-    def openai_client(self):
-        config = LLMConfig(
-            provider="openai",
-            api_key="test-key",
-            max_tokens=1000,
-            temperature=0.5,
-        )
-        return LLMClient(config)
-
-    def test_build_openai_request_headers(self, openai_client):
-        messages = [Message(role="user", content="Hello")]
-        headers, body = openai_client._build_openai_request(messages, "gpt-4")
-
-        assert headers["Authorization"] == "Bearer test-key"
-        assert headers["Content-Type"] == "application/json"
-
-    def test_build_openai_request_body(self, openai_client):
-        messages = [Message(role="user", content="Hello")]
-        headers, body = openai_client._build_openai_request(
-            messages, "gpt-4", system="Be helpful"
-        )
-
-        assert body["model"] == "gpt-4"
-        assert body["temperature"] == 0.5
-        # System message should be first
-        assert body["messages"][0]["role"] == "system"
-        assert body["messages"][0]["content"] == "Be helpful"
-        assert body["messages"][1]["role"] == "user"
-
-
 class TestLLMClientResponseParsing:
     """Tests for response parsing."""
 
     @pytest.fixture
     def client(self):
-        config = LLMConfig(provider="anthropic", api_key="test-key")
+        config = LLMConfig(api_key="test-key")
         return LLMClient(config)
 
     def test_parse_anthropic_response(self, client):
@@ -182,23 +146,6 @@ class TestLLMClientResponseParsing:
         assert response.output_tokens == 5
         assert response.stop_reason == "end_turn"
 
-    def test_parse_openai_response(self, client):
-        data = {
-            "choices": [{"message": {"content": "Hello!"}, "finish_reason": "stop"}],
-            "model": "gpt-4",
-            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
-        }
-
-        # Temporarily change provider
-        client.config = LLMConfig(provider="openai", api_key="test-key")
-        response = client._parse_openai_response(data)
-
-        assert response.content == "Hello!"
-        assert response.model == "gpt-4"
-        assert response.input_tokens == 10
-        assert response.output_tokens == 5
-        assert response.stop_reason == "stop"
-
 
 class TestLLMClientComplete:
     """Tests for the complete method with mocked HTTP."""
@@ -206,7 +153,6 @@ class TestLLMClientComplete:
     @pytest.fixture
     def client(self):
         config = LLMConfig(
-            provider="anthropic",
             api_key="test-key",
             models=LLMModelConfig(smart="claude-3-smart", fast="claude-3-fast"),
         )
@@ -266,7 +212,7 @@ class TestLLMClientErrorHandling:
 
     @pytest.fixture
     def client(self):
-        config = LLMConfig(provider="anthropic", api_key="test-key")
+        config = LLMConfig(api_key="test-key")
         return LLMClient(config)
 
     def test_rate_limit_error(self, client):
@@ -290,25 +236,65 @@ class TestLLMClientErrorHandling:
         assert exc_info.value.status_code == 400
         assert "Invalid request" in str(exc_info.value)
 
+    @staticmethod
+    def _response(status: int, retry_after: str | None = None) -> MagicMock:
+        r = MagicMock()
+        r.status_code = status
+        r.headers = {"retry-after": retry_after} if retry_after else {}
+        r.json.return_value = {
+            "content": [{"type": "text", "text": "ok"}],
+            "model": "m",
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+            "error": {"message": "Overloaded"},
+        }
+        return r
+
+    def test_retries_overloaded_then_succeeds(self, client):
+        responses = [self._response(529), self._response(429, "0"), self._response(200)]
+        with (
+            patch("httpx.Client") as mock_client,
+            patch("nb.core.llm.time.sleep") as sleep,
+        ):
+            post = mock_client.return_value.__enter__.return_value.post
+            post.side_effect = responses
+            result = client.complete(messages=[Message(role="user", content="Hi")])
+        assert result.content == "ok"
+        assert post.call_count == 3
+        assert [c.args[0] for c in sleep.call_args_list] == [0.5, 0.0]
+
+    def test_gives_up_after_max_retries(self, client):
+        with patch("httpx.Client") as mock_client, patch("nb.core.llm.time.sleep"):
+            post = mock_client.return_value.__enter__.return_value.post
+            post.side_effect = [self._response(529) for _ in range(5)]
+            with pytest.raises(LLMAPIError) as exc_info:
+                client.complete(messages=[Message(role="user", content="Hi")])
+        assert exc_info.value.status_code == 529
+        assert post.call_count == 3
+
+    def test_does_not_retry_client_errors(self, client):
+        with (
+            patch("httpx.Client") as mock_client,
+            patch("nb.core.llm.time.sleep") as sleep,
+        ):
+            post = mock_client.return_value.__enter__.return_value.post
+            post.return_value = self._response(400)
+            with pytest.raises(LLMAPIError):
+                client.complete(messages=[Message(role="user", content="Hi")])
+        assert post.call_count == 1
+        sleep.assert_not_called()
+
 
 class TestLLMClientBaseURL:
     """Tests for custom base URL handling."""
 
     def test_default_anthropic_url(self):
-        config = LLMConfig(provider="anthropic", api_key="test-key")
+        config = LLMConfig(api_key="test-key")
         client = LLMClient(config)
 
         assert client._get_base_url() == ANTHROPIC_API_URL
 
-    def test_default_openai_url(self):
-        config = LLMConfig(provider="openai", api_key="test-key")
-        client = LLMClient(config)
-
-        assert client._get_base_url() == OPENAI_API_URL
-
     def test_custom_base_url(self):
         config = LLMConfig(
-            provider="anthropic",
             api_key="test-key",
             base_url="https://custom.api.com",
         )
@@ -331,7 +317,7 @@ class TestGoldenFileAnthropicParsing:
 
     @pytest.fixture
     def client(self):
-        config = LLMConfig(provider="anthropic", api_key="test-key")
+        config = LLMConfig(api_key="test-key")
         return LLMClient(config)
 
     @pytest.fixture
@@ -378,36 +364,3 @@ class TestGoldenFileAnthropicParsing:
         assert len(response.tool_calls) == 1
         assert response.tool_calls[0].name == "search_notes"
         assert response.tool_calls[0].arguments["query"] == "budget meeting"
-
-
-class TestGoldenFileOpenAIParsing:
-    """Tests that verify OpenAI response parsing matches real API format."""
-
-    @pytest.fixture
-    def client(self):
-        config = LLMConfig(provider="openai", api_key="test-key")
-        return LLMClient(config)
-
-    @pytest.fixture
-    def fixtures_path(self):
-        from pathlib import Path
-
-        return Path(__file__).parent / "fixtures"
-
-    def test_parse_real_openai_response(self, client, fixtures_path):
-        """Verify parsing of a real OpenAI API response."""
-        import json
-
-        with open(fixtures_path / "openai_response.json") as f:
-            data = json.load(f)
-
-        response = client._parse_openai_response(data)
-
-        assert (
-            response.content
-            == "Hello! I'm an AI assistant powered by GPT-4. How can I help you today?"
-        )
-        assert response.model == "gpt-4o-2024-08-06"
-        assert response.input_tokens == 15
-        assert response.output_tokens == 18
-        assert response.stop_reason == "stop"

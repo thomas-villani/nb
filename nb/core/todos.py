@@ -8,18 +8,10 @@ from datetime import date, datetime
 from pathlib import Path
 
 from nb.config import get_config
-from nb.models import Attachment, Priority, Todo, TodoSource, TodoStatus
-from nb.utils.dates import (
-    format_datetime,
-    is_relative_date,
-    parse_fuzzy_datetime,
-    parse_fuzzy_datetime_future,
-)
-from nb.utils.hashing import make_attachment_id, make_todo_id
+from nb.models import Priority, Todo, TodoSource, TodoStatus
+from nb.utils.dates import format_datetime, parse_fuzzy_datetime_future
+from nb.utils.hashing import make_todo_id
 from nb.utils.markdown import is_valid_tag
-from nb.utils.patterns import (
-    ATTACH_PATTERN_SIMPLE as ATTACH_PATTERN,
-)
 from nb.utils.patterns import (
     TAG_PATTERN,
     TAG_REMOVAL_PATTERN,
@@ -31,11 +23,15 @@ _logger = logging.getLogger(__name__)
 # Captures: [ ] pending, [x]/[X] completed, [^] in progress
 TODO_PATTERN = re.compile(r"^(?P<indent>\s*)- \[(?P<state>[ xX^])\] (?P<content>.+)$")
 DUE_PATTERN = re.compile(r"@due\((?P<date>[^)]+)\)")
+# A due date in a note must be a real date: YYYY-MM-DD, optionally with HH:MM. Relative
+# words ("friday") would drift as the note ages, so in files they are plain text; the
+# add paths turn them into a date once, when the todo is written (resolve_due_input).
+DUE_DATE_PATTERN = re.compile(
+    r"@due\((?P<date>\d{4}-\d{2}-\d{2}(?:[ T]\d{1,2}:\d{2})?)\)"
+)
 PRIORITY_PATTERN = re.compile(
     r"@priority\((?P<level>[123]|high|medium|low)\)", re.IGNORECASE
 )
-# Owner/assignee: @owner(handle) or @for(handle)
-OWNER_PATTERN = re.compile(r"@(?:owner|for)\((?P<handle>[^)]+)\)", re.IGNORECASE)
 
 # Named priority to integer mapping
 PRIORITY_NAMES: dict[str, int] = {"high": 1, "medium": 2, "low": 3}
@@ -56,12 +52,10 @@ def clean_todo_content(content: str) -> str:
     Removes @due(...), @priority(...), and #tags from the content,
     leaving just the task description.
     """
-    # Remove @due(...)
-    content = DUE_PATTERN.sub("", content)
+    # Remove @due(date); a @due(...) that isn't a date stays visible as text
+    content = DUE_DATE_PATTERN.sub("", content)
     # Remove @priority(...)
     content = PRIORITY_PATTERN.sub("", content)
-    # Remove @owner(...)/@for(...)
-    content = OWNER_PATTERN.sub("", content)
     # Remove #tags
     content = TAG_REMOVAL_PATTERN.sub("", content)
     # Clean up extra whitespace
@@ -70,17 +64,67 @@ def clean_todo_content(content: str) -> str:
 
 
 def parse_due_date(content: str) -> datetime | None:
-    """Extract due date (with optional time) from todo content.
-
-    Uses future-oriented parsing so that "@due(Friday)" on a Monday
-    returns next Friday, not last Friday. This matches user expectations
-    when setting due dates.
-    """
-    match = DUE_PATTERN.search(content)
-    if match:
-        date_str = match.group("date")
-        return parse_fuzzy_datetime_future(date_str)
+    """The due date (with optional time) of a todo line: only a real date counts,
+    @due(YYYY-MM-DD) or @due(YYYY-MM-DD HH:MM)."""
+    match = DUE_DATE_PATTERN.search(content)
+    if not match:
+        return None
+    value = match.group("date").replace("T", " ")
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(value, fmt)
+        except ValueError:
+            continue
     return None
+
+
+def resolve_due_input(text: str) -> str:
+    """Turn a relative @due in text being added (@due(friday), @due(tomorrow 2pm))
+    into the date it means now, the next such day, so the line written holds a real date.
+    Anything that doesn't parse is left as typed."""
+
+    def resolve(match: re.Match[str]) -> str:
+        expr = match.group("date").strip()
+        if DUE_DATE_PATTERN.fullmatch(f"@due({expr})"):
+            return match.group(0)
+        parsed = parse_fuzzy_datetime_future(expr)
+        return f"@due({format_datetime(parsed)})" if parsed else match.group(0)
+
+    return DUE_PATTERN.sub(resolve, text)
+
+
+def resolve_due_in_file(path: Path, text_before: str) -> int:
+    """After an editor session: give the todo lines typed in it a real due date.
+
+    Only checkbox lines that were not in ``text_before`` (the file as it was when the
+    editor opened) are touched, so a relative @due is read as of the day it was typed; one
+    left in the note from an earlier day stays text rather than drifting to a new date.
+    Returns the number of lines rewritten (0 leaves the file alone).
+    """
+    if not can_toggle_linked_file(path):
+        return 0
+
+    # Bytes in and out, so line endings stay as the editor left them.
+    lines = path.read_bytes().decode("utf-8").splitlines(keepends=True)
+    known = {line.strip() for line in text_before.splitlines()}
+
+    changed = 0
+    in_code_block = False
+    for i, line in enumerate(lines):
+        body = line.rstrip("\r\n")
+        if CODE_FENCE_PATTERN.match(body):
+            in_code_block = not in_code_block
+            continue
+        if in_code_block or body.strip() in known or not TODO_PATTERN.match(body):
+            continue
+        resolved = resolve_due_input(body)
+        if resolved != body:
+            lines[i] = resolved + line[len(body) :]
+            changed += 1
+
+    if changed:
+        path.write_bytes("".join(lines).encode("utf-8"))
+    return changed
 
 
 def parse_priority(content: str) -> Priority | None:
@@ -98,18 +142,6 @@ def parse_priority(content: str) -> Priority | None:
         else:
             level = int(level_str)
         return Priority.from_int(level)
-    return None
-
-
-def parse_owner(content: str) -> str | None:
-    """Extract the owner/assignee handle from todo content.
-
-    Supports @owner(handle) and @for(handle). Returns the lowercased handle,
-    or None if no owner marker is present.
-    """
-    match = OWNER_PATTERN.search(content)
-    if match:
-        return match.group("handle").strip().lower()
     return None
 
 
@@ -256,21 +288,6 @@ def extract_todos(
                     current_section = label_text
                 continue
 
-        # Check for attachment line (belongs to previous todo)
-        attach_match = ATTACH_PATTERN.match(line)
-        if attach_match and current_todo:
-            attach_path = attach_match.group(1).strip()
-            attachment = Attachment(
-                id=make_attachment_id(attach_path, "todo", current_todo.id),
-                type="file" if not attach_path.startswith("http") else "url",
-                path=attach_path,
-                title=None,
-                added_date=date.today(),
-                copied=False,
-            )
-            current_todo.attachments.append(attachment)
-            continue
-
         # Check for todo line
         match = TODO_PATTERN.match(line)
         if not match:
@@ -295,7 +312,6 @@ def extract_todos(
         clean_content = clean_todo_content(raw_content)
         due_date = parse_due_date(raw_content)
         priority = parse_priority(raw_content)
-        owner = parse_owner(raw_content)
         inline_tags = parse_tags(raw_content)
         # Merge inherited note tags with inline tags (deduplicated)
         all_tags = list(dict.fromkeys(note_tags + inline_tags))
@@ -311,11 +327,9 @@ def extract_todos(
             due_date=due_date,
             priority=priority,
             tags=all_tags,
-            owner=owner,
             notebook=project,  # Local var is 'project' for legacy reasons
             parent_id=None,
             children=[],
-            attachments=[],
             section=current_section,
             sections=note_sections,  # Path-based subdirectory sections
         )
@@ -573,6 +587,7 @@ def add_todo_to_inbox(text: str, notes_root: Path | None = None) -> Todo:
         The created Todo object.
 
     """
+    text = resolve_due_input(text)
     if notes_root is None:
         config = get_config()
         notes_root = config.notes_root
@@ -617,11 +632,9 @@ def add_todo_to_inbox(text: str, notes_root: Path | None = None) -> Todo:
         due_date=parse_due_date(text),
         priority=parse_priority(text),
         tags=parse_tags(text),
-        owner=parse_owner(text),
         notebook=None,
         parent_id=None,
         children=[],
-        attachments=[],
         section=None,
     )
 
@@ -717,6 +730,7 @@ def add_todo_to_note(
         The created Todo object.
 
     """
+    text = resolve_due_input(text)
     if notes_root is None:
         notes_root = get_config().notes_root
 
@@ -870,11 +884,9 @@ def add_todo_to_note(
         due_date=parse_due_date(text),
         priority=parse_priority(text),
         tags=parse_tags(text),
-        owner=parse_owner(text),
         notebook=notebook,
         parent_id=None,
         children=[],
-        attachments=[],
         section=section,
     )
 
@@ -1095,43 +1107,38 @@ def remove_todo_due_date(
     return actual_line
 
 
-def add_todo_to_daily_note(text: str, dt: date | None = None) -> Todo:
+def add_todo_to_daily_note(
+    text: str, dt: date | None = None, notebook: str | None = None
+) -> Todo:
     """Add a new todo to a daily note.
 
     Args:
         text: The todo text (can include @due, @priority, #tags)
         dt: The date of the daily note (defaults to today)
+        notebook: Whose daily (default: the context notebook, see nb.core.daily)
 
     Returns:
         The created Todo object.
 
     """
-    from nb.core.notebooks import find_daily_section_range
     from nb.core.notes import ensure_daily_note
 
+    text = resolve_due_input(text)
     if dt is None:
         dt = date.today()
 
     # Get the daily note path (creates if needed)
-    note_path = ensure_daily_note(dt)
+    note_path = ensure_daily_note(dt, notebook)
 
-    # Read current content
-    content = note_path.read_text(encoding="utf-8")
-    lines = content.splitlines()
-
-    # In a weekly note, insert into this day's section - the end of the file
-    # belongs to whichever day was opened last, which need not be `dt`.
-    section = find_daily_section_range(note_path, dt)
-    insert_idx = section[1] if section else len(lines)
-    # Matches the heading the indexer will attribute this todo to
-    day_section = dt.strftime(get_config().daily_title_format) if section else None
-
-    lines.insert(insert_idx, f"- [ ] {text}")
-    line_number = insert_idx + 1
+    lines = note_path.read_text(encoding="utf-8").splitlines()
+    lines.append(f"- [ ] {text}")
+    line_number = len(lines)
 
     note_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     # Create and return Todo object
+    from nb.core.note_parser import get_notebook_for_path
+
     clean_content = clean_todo_content(text)
 
     source = TodoSource(
@@ -1152,12 +1159,9 @@ def add_todo_to_daily_note(text: str, dt: date | None = None) -> Todo:
         due_date=parse_due_date(text),
         priority=parse_priority(text),
         tags=parse_tags(text),
-        owner=parse_owner(text),
-        notebook="daily",
+        notebook=get_notebook_for_path(note_path) or None,
         parent_id=None,
         children=[],
-        attachments=[],
-        section=day_section,
     )
 
     # Insert into database immediately
@@ -1166,55 +1170,6 @@ def add_todo_to_daily_note(text: str, dt: date | None = None) -> Todo:
     upsert_todos_batch([todo])
 
     return todo
-
-
-def normalize_due_dates_in_file(path: Path) -> int:
-    """Normalize relative due dates in a file to absolute dates.
-
-    Replaces expressions like @due(today), @due(tomorrow), @due(friday)
-    with their resolved ISO dates like @due(2025-12-01).
-
-    Args:
-        path: Path to the markdown file to normalize.
-
-    Returns:
-        Number of due dates that were normalized.
-    """
-    if not path.exists():
-        return 0
-
-    content = path.read_text(encoding="utf-8")
-    lines = content.splitlines()
-    changes = 0
-    modified_lines = []
-
-    for line in lines:
-        new_line = line
-
-        # Find all @due(...) patterns in the line
-        for match in DUE_PATTERN.finditer(line):
-            date_expr = match.group("date")
-
-            # Check if this is a relative date that should be normalized
-            if is_relative_date(date_expr):
-                # Parse the relative date to get the actual datetime
-                parsed_dt = parse_fuzzy_datetime(date_expr)
-                if parsed_dt:
-                    # Format it as an absolute date (with time if specified)
-                    normalized = format_datetime(parsed_dt)
-                    # Replace just this @due() expression
-                    old_due = f"@due({date_expr})"
-                    new_due = f"@due({normalized})"
-                    new_line = new_line.replace(old_due, new_due, 1)
-                    changes += 1
-
-        modified_lines.append(new_line)
-
-    # Write back only if changes were made
-    if changes > 0:
-        path.write_text("\n".join(modified_lines) + "\n", encoding="utf-8")
-
-    return changes
 
 
 def get_todo_raw_line(
@@ -1345,60 +1300,12 @@ def move_todo(
     if deleted_line is None:
         raise ValueError(f"Failed to delete todo from source: {todo_id}")
 
+    # The old line is gone from its file; drop its index row too
+    from nb.index.todos_repo import delete_todo
+
+    delete_todo(todo.id)
+
     # Add to destination
-    new_todo = add_raw_todo_to_note(raw_line, dest_path, section, notes_root)
-
-    return new_todo
-
-
-def copy_todo(
-    todo_id: str,
-    dest_path: Path,
-    section: str | None = None,
-    notes_root: Path | None = None,
-) -> Todo:
-    """Copy a todo to a destination note.
-
-    The original todo remains unchanged. The copied todo will get a new ID
-    since IDs include the source path.
-
-    Args:
-        todo_id: The ID of the todo to copy
-        dest_path: Path to the destination note
-        section: Optional section heading in destination
-        notes_root: Override notes root directory
-
-    Returns:
-        The new Todo object at the destination.
-
-    Raises:
-        ValueError: If todo not found
-
-    """
-    from nb.index.todos_repo import get_todo_by_id
-
-    if notes_root is None:
-        notes_root = get_config().notes_root
-
-    # Look up the todo
-    todo = get_todo_by_id(todo_id)
-    if not todo:
-        raise ValueError(f"Todo not found: {todo_id}")
-
-    source_path = todo.source.path
-    if not source_path:
-        raise ValueError(f"Todo has no source path: {todo_id}")
-
-    # Get the raw todo line
-    raw_line = get_todo_raw_line(
-        source_path,
-        todo.line_number,
-        expected_content=todo.content,
-    )
-    if not raw_line:
-        raise ValueError(f"Could not find todo in source file: {todo_id}")
-
-    # Add to destination (don't delete from source)
     new_todo = add_raw_todo_to_note(raw_line, dest_path, section, notes_root)
 
     return new_todo
@@ -1474,59 +1381,15 @@ def move_todos_batch(
                 expected_content=todo.content,
             )
 
+    # The old lines are gone from their files; drop their index rows too
+    from nb.index.todos_repo import delete_todo
+
+    for todo, _raw_line in todos_to_move:
+        delete_todo(todo.id)
+
     # Add all to destination
     new_todos: list[Todo] = []
     for _todo, raw_line in todos_to_move:
-        new_todo = add_raw_todo_to_note(raw_line, dest_path, section, notes_root)
-        new_todos.append(new_todo)
-
-    return new_todos
-
-
-def copy_todos_batch(
-    todo_ids: list[str],
-    dest_path: Path,
-    section: str | None = None,
-    notes_root: Path | None = None,
-) -> list[Todo]:
-    """Copy multiple todos to a destination note.
-
-    Args:
-        todo_ids: List of todo IDs to copy
-        dest_path: Path to the destination note
-        section: Optional section heading in destination
-        notes_root: Override notes root directory
-
-    Returns:
-        List of new Todo objects at the destination.
-
-    Raises:
-        ValueError: If any todo not found
-
-    """
-    from nb.index.todos_repo import get_todo_by_id
-
-    if notes_root is None:
-        notes_root = get_config().notes_root
-
-    new_todos: list[Todo] = []
-    for todo_id in todo_ids:
-        todo = get_todo_by_id(todo_id)
-        if not todo:
-            raise ValueError(f"Todo not found: {todo_id}")
-
-        source_path = todo.source.path
-        if not source_path:
-            raise ValueError(f"Todo has no source path: {todo_id}")
-
-        raw_line = get_todo_raw_line(
-            source_path,
-            todo.line_number,
-            expected_content=todo.content,
-        )
-        if not raw_line:
-            raise ValueError(f"Could not find todo in source file: {todo_id}")
-
         new_todo = add_raw_todo_to_note(raw_line, dest_path, section, notes_root)
         new_todos.append(new_todo)
 

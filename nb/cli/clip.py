@@ -20,7 +20,7 @@ def register_clip_commands(cli: click.Group) -> None:
 @click.option(
     "--notebook",
     "-n",
-    help="Create new note in this notebook",
+    help="Create a new note in this notebook[/section] (default: append to today's daily)",
     shell_complete=complete_notebook,
 )
 @click.option(
@@ -97,6 +97,10 @@ def clip(
             raise SystemExit(1)
         # Don't use notebook when appending to specific note
         notebook = None
+    elif notebook:
+        from nb.cli.utils import resolve_cli_context
+
+        notebook = resolve_cli_context(notebook).label  # fuzzy name, keeps /section
 
     if is_file:
         # Clip local file
@@ -165,11 +169,9 @@ def clip(
     if resolved_target:
         console.print(f"[green]Appended to:[/green] {saved_path.name}")
     elif notebook:
-        try:
-            rel_path = saved_path.relative_to(config.notes_root)
-            console.print(f"[green]Created:[/green] {rel_path}")
-        except ValueError:
-            console.print(f"[green]Created:[/green] {saved_path.name}")
+        from nb.cli.utils import get_display_path
+
+        console.print(f"[green]Created:[/green] {get_display_path(saved_path)}")
     else:
         console.print(f"[green]Added to:[/green] {saved_path.name}")
 

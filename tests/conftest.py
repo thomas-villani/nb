@@ -14,12 +14,9 @@ from dotenv import load_dotenv
 from nb import config as config_module
 from nb.cli import cli
 from nb.cli import utils as cli_utils_module
-from nb.config import Config, EmbeddingsConfig, NotebookConfig
-from nb.core import note_links as note_links_module
+from nb.config import Config, NotebookConfig
 from nb.core import notebooks as notebooks_module
-from nb.core import templates as templates_module
 from nb.core.ai import summarize as summarize_module
-from nb.index import scanner as scanner_module
 from nb.index.db import reset_db
 from nb.index.search import reset_search
 
@@ -31,8 +28,6 @@ from nb.index.search import reset_search
 #
 # The .env file should contain:
 #   ANTHROPIC_API_KEY=sk-ant-...
-#   OPENAI_API_KEY=sk-...
-#   SERPER_API_KEY=...
 
 _env_file = os.getenv("NB_TEST_ENV_FILE")
 if _env_file:
@@ -57,16 +52,6 @@ requires_anthropic_key = pytest.mark.skipif(
     reason="requires ANTHROPIC_API_KEY environment variable",
 )
 
-requires_openai_key = pytest.mark.skipif(
-    not os.getenv("OPENAI_API_KEY"),
-    reason="requires OPENAI_API_KEY environment variable",
-)
-
-requires_serper_key = pytest.mark.skipif(
-    not os.getenv("SERPER_API_KEY"),
-    reason="requires SERPER_API_KEY environment variable",
-)
-
 
 @pytest.fixture
 def temp_notes_root(tmp_path: Path) -> Path:
@@ -85,11 +70,10 @@ def temp_config(temp_notes_root: Path) -> Generator[Config]:
         notes_root=temp_notes_root,
         editor="nano",
         notebooks=[
-            NotebookConfig(name="daily", date_based=True),
-            NotebookConfig(name="projects", date_based=False),
-            NotebookConfig(name="work", date_based=False),
+            NotebookConfig(name="daily"),
+            NotebookConfig(name="projects"),
+            NotebookConfig(name="work"),
         ],
-        embeddings=EmbeddingsConfig(),
         date_format="%Y-%m-%d",
         time_format="%H:%M",
     )
@@ -120,12 +104,12 @@ def mock_config(temp_config: Config, monkeypatch: pytest.MonkeyPatch) -> Config:
     reset_db()
     # Patch in nb.config module
     monkeypatch.setattr(config_module, "_config", temp_config)
-    monkeypatch.setattr(config_module, "get_config", lambda: temp_config)
+    # Patch load_config, not get_config: modules imported mid-test would
+    # capture a get_config lambda and keep it after the test ends.
+    monkeypatch.setattr(config_module, "load_config", lambda *a, **k: temp_config)
     # Patch in all modules that import get_config at module level
     monkeypatch.setattr(cli_utils_module, "get_config", lambda: temp_config)
-    monkeypatch.setattr(templates_module, "get_config", lambda: temp_config)
     monkeypatch.setattr(notebooks_module, "get_config", lambda: temp_config)
-    monkeypatch.setattr(note_links_module, "get_config", lambda: temp_config)
     monkeypatch.setattr(summarize_module, "get_config", lambda: temp_config)
     return temp_config
 
@@ -231,7 +215,6 @@ def cli_config(tmp_path: Path) -> Generator[Config]:
     """Create an isolated config specifically for CLI tests.
 
     Uses 'echo' as editor to avoid actually opening files.
-    Disables vector indexing for speed.
     """
     notes_root = tmp_path / "notes"
     notes_root.mkdir()
@@ -242,11 +225,10 @@ def cli_config(tmp_path: Path) -> Generator[Config]:
         notes_root=notes_root,
         editor="echo",  # No-op editor for testing
         notebooks=[
-            NotebookConfig(name="daily", date_based=True),
-            NotebookConfig(name="projects", date_based=False),
-            NotebookConfig(name="work", date_based=False),
+            NotebookConfig(name="daily"),
+            NotebookConfig(name="projects"),
+            NotebookConfig(name="work"),
         ],
-        embeddings=EmbeddingsConfig(),
         date_format="%Y-%m-%d",
         time_format="%H:%M",
     )
@@ -256,13 +238,8 @@ def cli_config(tmp_path: Path) -> Generator[Config]:
         if not nb.is_external:
             (notes_root / nb.name).mkdir(exist_ok=True)
 
-    # Disable vector indexing for tests
-    scanner_module.ENABLE_VECTOR_INDEXING = False
-
     yield cfg
 
-    # Cleanup - IMPORTANT: restore ENABLE_VECTOR_INDEXING to avoid affecting other tests/processes
-    scanner_module.ENABLE_VECTOR_INDEXING = True
     reset_search()  # Must reset before config to avoid stale references
     config_module.reset_config()
     reset_db()
@@ -281,12 +258,12 @@ def mock_cli_config(cli_config: Config, monkeypatch: pytest.MonkeyPatch) -> Conf
     reset_db()
     # Patch in nb.config module
     monkeypatch.setattr(config_module, "_config", cli_config)
-    monkeypatch.setattr(config_module, "get_config", lambda: cli_config)
+    # Patch load_config, not get_config: modules imported mid-test would
+    # capture a get_config lambda and keep it after the test ends.
+    monkeypatch.setattr(config_module, "load_config", lambda *a, **k: cli_config)
     # Patch in all modules that import get_config at module level
     monkeypatch.setattr(cli_utils_module, "get_config", lambda: cli_config)
-    monkeypatch.setattr(templates_module, "get_config", lambda: cli_config)
     monkeypatch.setattr(notebooks_module, "get_config", lambda: cli_config)
-    monkeypatch.setattr(note_links_module, "get_config", lambda: cli_config)
     monkeypatch.setattr(summarize_module, "get_config", lambda: cli_config)
     return cli_config
 
@@ -346,7 +323,7 @@ def get_todo_id(cli_runner: CliRunner) -> Callable[[str], str | None]:
     """
 
     def _get_id(content_match: str) -> str | None:
-        result = cli_runner.invoke(cli, ["todo"])
+        result = cli_runner.invoke(cli, ["todo", "--all"])
         # Parse output to find todo ID
         # Format is: "o content  source  ...  id"
         for line in result.output.split("\n"):
@@ -366,68 +343,9 @@ def get_todo_id(cli_runner: CliRunner) -> Callable[[str], str | None]:
     return _get_id
 
 
-# =============================================================================
-# Vector/Integration Test Fixtures
-# =============================================================================
-
-
-@pytest.fixture
-def vectorized_config(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Generator[Config]:
-    """Config with vector indexing ENABLED for integration tests.
-
-    Use this fixture for tests that need to verify actual vector embeddings
-    and semantic search functionality. Requires OPENAI_API_KEY for embeddings.
-
-    Usage:
-        @pytest.mark.vectorized
-        @requires_openai_key
-        def test_semantic_search(vectorized_config):
-            # Test with real vector embeddings
-    """
-    notes_root = tmp_path / "notes"
-    notes_root.mkdir()
-    nb_dir = notes_root / ".nb"
-    nb_dir.mkdir()
-
-    cfg = Config(
-        notes_root=notes_root,
-        editor="echo",
-        notebooks=[
-            NotebookConfig(name="daily", date_based=True),
-            NotebookConfig(name="projects", date_based=False),
-            NotebookConfig(name="work", date_based=False),
-        ],
-        embeddings=EmbeddingsConfig(
-            provider="openai",
-            model="text-embedding-3-small",
-        ),
-        date_format="%Y-%m-%d",
-        time_format="%H:%M",
-    )
-
-    # Create notebook directories
-    for nb in cfg.notebooks:
-        if not nb.is_external:
-            (notes_root / nb.name).mkdir(exist_ok=True)
-
-    # ENABLE vector indexing (opposite of cli_config)
-    scanner_module.ENABLE_VECTOR_INDEXING = True
-
-    # Patch get_config globally
-    monkeypatch.setattr(config_module, "_config", cfg)
-    monkeypatch.setattr(config_module, "get_config", lambda: cfg)
-    monkeypatch.setattr(cli_utils_module, "get_config", lambda: cfg)
-    monkeypatch.setattr(templates_module, "get_config", lambda: cfg)
-    monkeypatch.setattr(notebooks_module, "get_config", lambda: cfg)
-    monkeypatch.setattr(note_links_module, "get_config", lambda: cfg)
-    monkeypatch.setattr(summarize_module, "get_config", lambda: cfg)
-
-    yield cfg
-
-    # Cleanup
-    scanner_module.ENABLE_VECTOR_INDEXING = True  # Restore default
-    reset_search()
-    config_module.reset_config()
-    reset_db()
+@pytest.fixture(autouse=True)
+def _no_phone_capture(monkeypatch):
+    """Never reach a real phone capture Worker from tests (nb.phone), even when the
+    shell has NB_CAPTURE_URL / NB_CAPTURE_TOKEN set; tests that need them set them."""
+    monkeypatch.delenv("NB_CAPTURE_URL", raising=False)
+    monkeypatch.delenv("NB_CAPTURE_TOKEN", raising=False)

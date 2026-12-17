@@ -7,9 +7,8 @@ from pathlib import Path
 import click
 
 from nb.cli.completion import complete_notebook, complete_tag
-from nb.cli.utils import console, stderr_console
+from nb.cli.utils import console
 from nb.config import get_config
-from nb.utils.hashing import make_note_id, normalize_path
 
 
 def register_search_commands(cli: click.Group) -> None:
@@ -17,21 +16,48 @@ def register_search_commands(cli: click.Group) -> None:
     cli.add_command(search_cmd)
     cli.add_command(grep_cmd)
     cli.add_command(index_cmd)
-    cli.add_command(stream_notes)
+
+
+def _search_scope(
+    notebook: str | None, all_notebooks: bool, section: tuple[str, ...]
+) -> tuple[str | None, tuple[str, ...], str | None]:
+    """(notebook filter, sections, scope note) for search and grep.
+
+    -n wins; otherwise a working directory inside a notebook (or a member's directory)
+    scopes to that notebook. Elsewhere, and with --all, every notebook is searched.
+    """
+    if all_notebooks:
+        return None, section, None
+    if notebook:
+        from nb.cli.utils import resolve_cli_context
+
+        ctx = resolve_cli_context(notebook)
+        sections = section + ((ctx.section,) if ctx.section else ())
+        return ctx.notebook, sections, None
+    from nb.core.context import context_from_path
+
+    here = context_from_path(Path.cwd())
+    if here is None:
+        return None, section, None
+    return here.notebook, section, f"in {here.notebook} (--all for every notebook)"
 
 
 @click.command("search")
 @click.argument("query", required=False)
 @click.option("-i", "--interactive", is_flag=True, help="Launch interactive search TUI")
-@click.option(
-    "-s", "--semantic", is_flag=True, help="Use pure semantic search (no keyword)"
-)
-@click.option(
-    "-k", "--keyword", is_flag=True, help="Use pure keyword search (no semantic)"
-)
 @click.option("-t", "--tag", help="Filter by tag", shell_complete=complete_tag)
 @click.option(
-    "--notebook", "-n", help="Filter by notebook", shell_complete=complete_notebook
+    "--notebook",
+    "-n",
+    help="Notebook[/section] to search (default: the current directory's)",
+    shell_complete=complete_notebook,
+)
+@click.option(
+    "--all",
+    "-a",
+    "all_notebooks",
+    is_flag=True,
+    help="Search every notebook, not just the current directory's",
 )
 @click.option(
     "--section",
@@ -57,13 +83,6 @@ def register_search_commands(cli: click.Group) -> None:
 )
 @click.option("--limit", default=20, help="Max results")
 @click.option(
-    "--threshold",
-    "-T",
-    default=None,
-    type=float,
-    help="Return results above this score (default from config.search.score_threshold)",
-)
-@click.option(
     "--files-only",
     "-l",
     is_flag=True,
@@ -72,10 +91,9 @@ def register_search_commands(cli: click.Group) -> None:
 def search_cmd(
     query: str | None,
     interactive: bool,
-    semantic: bool,
-    keyword: bool,
     tag: str | None,
     notebook: str | None,
+    all_notebooks: bool,
     section: tuple[str, ...],
     exclude_section: tuple[str, ...],
     when_filter: str | None,
@@ -83,13 +101,15 @@ def search_cmd(
     until_date: str | None,
     recent: bool,
     limit: int,
-    threshold: float | None,
     files_only: bool,
 ) -> None:
-    """Search notes by keyword, semantic similarity, or both (hybrid).
+    """Full-text search over notes, ranked by relevance (BM25).
 
-    By default uses hybrid search (70% semantic, 30% keyword).
-    Use --semantic for pure semantic search, --keyword for pure keyword search.
+    Inside a notebook directory (or a member's), only that notebook is searched;
+    use --all for every notebook. All words must match; if nothing does, notes
+    matching any word are shown.
+    Use "quoted phrases" for exact phrases and a trailing * for prefixes (meet*).
+    For exact strings or regexes, use `nb grep`.
     Use --interactive for an interactive TUI with live filtering.
 
     \b
@@ -104,7 +124,8 @@ def search_cmd(
         nb search "machine learning"
         nb search -i                              # Interactive TUI
         nb search -i "project ideas"              # TUI with initial query
-        nb search -s "project ideas" --recent
+        nb search "project ideas" --recent
+        nb search '"design review"' -n work      # Exact phrase
         nb search "TODO" --when "last 2 weeks"
         nb search "meeting notes" --since "last monday"
 
@@ -113,19 +134,10 @@ def search_cmd(
     if interactive:
         from nb.tui.search import run_interactive_search
 
-        # Determine search type for TUI
-        if semantic:
-            search_type = "vector"
-        elif keyword:
-            search_type = "keyword"
-        else:
-            search_type = "hybrid"
-
         run_interactive_search(
             initial_query=query or "",
             initial_notebook=notebook,
             initial_tag=tag,
-            search_type=search_type,
         )
         return
 
@@ -139,16 +151,13 @@ def search_cmd(
     from nb.index.search import get_search
     from nb.utils.dates import parse_date_range, parse_fuzzy_date
 
-    # Determine search type
-    if semantic and keyword:
-        console.print("[red]Cannot use both --semantic and --keyword[/red]")
-        raise SystemExit(1)
-    elif semantic:
-        search_type = "vector"
-    elif keyword:
-        search_type = "keyword"
-    else:
-        search_type = "hybrid"
+    notebook, section, scope_note = _search_scope(notebook, all_notebooks, section)
+
+    # Pick up edits made outside nb (an IDE, git pull). A no-change scan is a stat
+    # per file (needs_reindex), so this stays cheap.
+    from nb.index.scanner import index_all_notes
+
+    index_all_notes(notebook=notebook)
 
     # Build filters
     filters: dict[str, str | dict[str, str]] = {}
@@ -194,32 +203,20 @@ def search_cmd(
         with spinner("Searching"):
             results = search.search(
                 query,
-                search_type=search_type,
                 k=limit,
                 filters=filters if filters else None,
                 date_start=date_start,
                 date_end=date_end,
                 recency_boost=recency_boost,
-                score_threshold=threshold,
             )
     except Exception as e:
-        error_msg = str(e).lower()
         console.print(f"[red]Search failed:[/red] {e}")
-        if "empty" in error_msg or "no documents" in error_msg:
-            console.print(
-                "[dim]Hint: Run 'nb index --embeddings' to build the search index.[/dim]"
-            )
-        elif "connection" in error_msg or "ollama" in error_msg:
-            console.print(
-                "[dim]Hint: Make sure Ollama is running for embedding generation.[/dim]"
-            )
-        else:
-            console.print(
-                "[dim]Hint: Run 'nb index --embeddings' to rebuild the search index.[/dim]"
-            )
+        console.print(
+            "[dim]Hint: Run 'nb index --force' to rebuild the search index.[/dim]"
+        )
         raise SystemExit(1) from None
 
-    # Apply section filters (post-filtering since sections aren't in vector index)
+    # Apply section filters (post-filtering)
     if section or exclude_section:
         from nb.core.note_parser import get_sections_for_path
 
@@ -239,7 +236,8 @@ def search_cmd(
         results = filtered_results
 
     if not results:
-        console.print("[dim]No results found.[/dim]")
+        where = f" {scope_note}" if scope_note else ""
+        console.print(f"[dim]No results found{where}.[/dim]")
         return
 
     # Files-only mode: just output paths
@@ -259,6 +257,8 @@ def search_cmd(
             filter_info.append(f"until: {date_end}")
     if recent:
         filter_info.append("recency boosted")
+    if scope_note:
+        filter_info.append(scope_note)
 
     if filter_info:
         console.print(f"[dim]Filters: {', '.join(filter_info)}[/dim]")
@@ -308,7 +308,17 @@ def search_cmd(
     "-i", "--ignore-case/--case-sensitive", default=True, help="Case sensitivity"
 )
 @click.option(
-    "--notebook", "-n", help="Filter by notebook", shell_complete=complete_notebook
+    "--notebook",
+    "-n",
+    help="Notebook[/section] to search (default: the current directory's)",
+    shell_complete=complete_notebook,
+)
+@click.option(
+    "--all",
+    "-a",
+    "all_notebooks",
+    is_flag=True,
+    help="Search every notebook, not just the current directory's",
 )
 @click.option("--note", "-N", help="Filter by specific note (path or alias)")
 @click.option(
@@ -334,6 +344,7 @@ def grep_cmd(
     context_lines: int,
     ignore_case: bool,
     notebook: str | None,
+    all_notebooks: bool,
     note: str | None,
     section: tuple[str, ...],
     exclude_section: tuple[str, ...],
@@ -342,7 +353,8 @@ def grep_cmd(
     """Search notes with regex pattern matching.
 
     Unlike 'search', this performs raw regex matching on the files.
-    Useful for finding exact strings, code snippets, or patterns.
+    Useful for finding exact strings, code snippets, or patterns. Scoped like
+    'search': the current directory's notebook unless -n or --all.
 
     \b
     Examples:
@@ -356,6 +368,9 @@ def grep_cmd(
     from nb.index.search import grep_notes
 
     config = get_config()
+    scope_note = None
+    if not note:
+        notebook, section, scope_note = _search_scope(notebook, all_notebooks, section)
 
     # Resolve note path if specified
     note_path = None
@@ -390,7 +405,8 @@ def grep_cmd(
         raise SystemExit(1) from None
 
     if not results:
-        console.print("[dim]No matches found.[/dim]")
+        where = f" {scope_note}" if scope_note else ""
+        console.print(f"[dim]No matches found{where}.[/dim]")
         return
 
     # Files-only mode: output unique file paths
@@ -402,7 +418,8 @@ def grep_cmd(
                 seen_paths.add(r.path)
         return
 
-    console.print(f"\n[bold]Found {len(results)} matches:[/bold]\n")
+    where = f" [dim]{scope_note}[/dim]" if scope_note else ""
+    console.print(f"\n[bold]Found {len(results)} matches[/bold]{where}:\n")
 
     current_file = None
     for r in results:
@@ -434,18 +451,6 @@ def grep_cmd(
 @click.command("index")
 @click.option("--force", "-f", is_flag=True, help="Force reindex all files")
 @click.option("--rebuild", is_flag=True, help="Drop and recreate the database")
-@click.option("--embeddings", "-e", is_flag=True, help="Rebuild search embeddings")
-@click.option(
-    "--vectors-only",
-    "-v",
-    is_flag=True,
-    help="Only rebuild vectors (skip file indexing)",
-)
-@click.option(
-    "--reset-vectors",
-    is_flag=True,
-    help="Delete vector index before rebuilding (use when changing embedding provider/model)",
-)
 @click.option(
     "--notebook",
     "-n",
@@ -455,9 +460,6 @@ def grep_cmd(
 def index_cmd(
     force: bool,
     rebuild: bool,
-    embeddings: bool,
-    vectors_only: bool,
-    reset_vectors: bool,
     notebook: str | None,
 ) -> None:
     """Rebuild the notes and todos index.
@@ -471,79 +473,14 @@ def index_cmd(
       nb index --force       # Reindex all files
       nb index -n daily      # Only reindex the 'daily' notebook
       nb index --rebuild     # Drop database and reindex (fixes schema issues)
-      nb index --embeddings  # Rebuild semantic search vectors
-      nb index --vectors-only  # Rebuild only vectors (e.g., after changing embedding model)
-      nb index --reset-vectors --vectors-only  # Clear and rebuild vectors (after changing provider)
     """
     from nb.cli.utils import progress_bar, spinner
     from nb.index.scanner import (
         count_files_to_index,
-        count_linked_notes,
-        count_notes_for_search_rebuild,
         index_all_notes,
         remove_deleted_notes,
-        scan_linked_notes,
     )
     from nb.index.todos_repo import get_todo_stats
-
-    # Handle --reset-vectors: clear vector index before rebuilding
-    if reset_vectors:
-        if rebuild:
-            console.print("[red]Cannot use --reset-vectors with --rebuild[/red]")
-            console.print("[dim]Hint: --rebuild already clears the vector index.[/dim]")
-            raise SystemExit(1)
-        if not vectors_only and not embeddings:
-            console.print(
-                "[red]--reset-vectors requires --vectors-only or --embeddings[/red]"
-            )
-            console.print(
-                "[dim]Hint: Use --reset-vectors --vectors-only to clear and rebuild vectors.[/dim]"
-            )
-            raise SystemExit(1)
-
-        import shutil
-
-        from nb.config import get_config
-        from nb.index.search import reset_search
-
-        config = get_config()
-        vectors_path = config.vectors_path
-        if vectors_path.exists():
-            reset_search()  # Close any open connections first
-            shutil.rmtree(vectors_path)
-            console.print("[dim]Cleared vector index.[/dim]")
-
-    # Handle --vectors-only: skip file indexing, just rebuild vectors
-    if vectors_only:
-        if rebuild:
-            console.print("[red]Cannot use --vectors-only with --rebuild[/red]")
-            console.print(
-                "[dim]Hint: Use --embeddings instead to rebuild both database and vectors.[/dim]"
-            )
-            raise SystemExit(1)
-
-        search_total = count_notes_for_search_rebuild(notebook=notebook)
-        if search_total > 0:
-            from nb.index.scanner import rebuild_search_index
-
-            try:
-                with progress_bar("Rebuilding vectors", total=search_total) as advance:
-                    search_count = rebuild_search_index(
-                        notebook=notebook,
-                        on_progress=advance,
-                    )
-                console.print(
-                    f"[green]Rebuilt vectors for {search_count} notes.[/green]"
-                )
-            except Exception as e:
-                console.print(f"[red]Error rebuilding vectors:[/red] {e}")
-                raise SystemExit(1) from None
-        else:
-            console.print("[dim]No notes to rebuild vectors for.[/dim]")
-            console.print(
-                "[dim]Hint: Run 'nb index' first to index notes to the database.[/dim]"
-            )
-        return
 
     if rebuild:
         if notebook:
@@ -562,11 +499,9 @@ def index_cmd(
 
     # Track what we did for the summary
     indexed_notes = 0
-    indexed_linked = 0
-    search_synced = 0
     removed_count = 0
 
-    # Count and index changed notes
+    # Count and index changed notes (including files added with `nb add`)
     files_count = count_files_to_index(force=force, notebook=notebook)
 
     if files_count > 0:
@@ -578,41 +513,6 @@ def index_cmd(
                 on_progress=advance,
             )
 
-    # Index linked notes (always re-scanned)
-    linked_total = count_linked_notes(notebook_filter=notebook)
-    if linked_total > 0:
-        with progress_bar("Scanning linked notes", total=linked_total) as advance:
-            indexed_linked = scan_linked_notes(
-                notebook_filter=notebook,
-                on_progress=advance,
-            )
-
-    if embeddings:
-        # Rebuild semantic search vectors
-        search_total = count_notes_for_search_rebuild(notebook=notebook)
-        if search_total > 0:
-            from nb.index.scanner import rebuild_search_index
-
-            try:
-                with progress_bar("Building embeddings", total=search_total) as advance:
-                    search_synced = rebuild_search_index(
-                        notebook=notebook,
-                        on_progress=advance,
-                    )
-            except Exception as e:
-                console.print(f"[red]Error building embeddings:[/red] {e}")
-                raise SystemExit(1) from None
-    else:
-        # Sync any notes missing from VectorDB (lightweight operation)
-        from nb.index.scanner import sync_search_index
-
-        try:
-            with spinner("Syncing search index"):
-                search_synced = sync_search_index(notebook=notebook)
-        except Exception as e:
-            console.print(f"[red]Error syncing search index:[/red] {e}")
-            raise SystemExit(1) from None
-
     # Clean up notes and todos for files that no longer exist
     removed_count = remove_deleted_notes(notebook=notebook)
 
@@ -623,15 +523,6 @@ def index_cmd(
     else:
         console.print("[dim]Notes: no changes[/dim]")
 
-    if indexed_linked > 0:
-        console.print(f"[dim]Linked notes: {indexed_linked} scanned[/dim]")
-
-    if search_synced > 0:
-        if embeddings:
-            console.print(f"[dim]Search: {search_synced} embeddings built[/dim]")
-        else:
-            console.print(f"[dim]Search: {search_synced} notes synced[/dim]")
-
     if removed_count > 0:
         console.print(f"[dim]Cleanup: {removed_count} deleted notes removed[/dim]")
 
@@ -641,276 +532,3 @@ def index_cmd(
     if stats["overdue"]:
         todo_line += f" [red]({stats['overdue']} overdue)[/red]"
     console.print(todo_line)
-
-
-@click.command("stream")
-@click.option(
-    "--notebook", "-n", help="Filter by notebook", shell_complete=complete_notebook
-)
-@click.option(
-    "--when", "-w", help="Date range: 'last week', 'this week', 'last 3 days'"
-)
-@click.option("--since", help="Start from this date")
-@click.option("--until", help="End at this date")
-@click.option("--reverse", "-r", is_flag=True, help="Show oldest first")
-@click.option("--recent", is_flag=True, help="Stream recently viewed notes")
-@click.option(
-    "--by-date", is_flag=True, help="Sort by note date instead of modification time"
-)
-@click.option(
-    "--limit", "-l", default=10, help="Limit number of notes (default: 10)"
-)
-@click.option(
-    "--continuous",
-    "--auto",
-    "-c",
-    is_flag=True,
-    help="(Deprecated) Notes always stream end-to-end; kept for compatibility",
-)
-@click.option(
-    "--no-pager",
-    is_flag=True,
-    help="Print directly to the console instead of paging output",
-)
-@click.option(
-    "--plain",
-    is_flag=True,
-    help="Disable rich markdown rendering (plain text output)",
-)
-def stream_notes(
-    notebook: str | None,
-    when: str | None,
-    since: str | None,
-    until: str | None,
-    reverse: bool,
-    recent: bool,
-    by_date: bool,
-    limit: int,
-    continuous: bool,
-    no_pager: bool,
-    plain: bool,
-) -> None:
-    """Stream notes to the console, end-to-end with clear separators.
-
-    By default shows recently modified notes (most recent first), rendered
-    as rich markdown through a scrolling pager (like ``less``). All matching
-    notes are shown end-to-end with a separator between each.
-
-    Use ``--no-pager`` to print straight to the console, ``--plain`` to
-    disable rich rendering. Output is automatically plain text (no pager)
-    when piped.
-
-    \b
-    Examples:
-      nb stream                      # Recently modified notes (default)
-      nb stream --by-date            # Notes sorted by date
-      nb stream -n daily             # Stream daily notes
-      nb stream -w "last week"       # Last week's notes
-      nb stream -w "this week"       # This week's notes
-      nb stream -n daily -w "last 2 weeks"  # Daily notes from last 2 weeks
-      nb stream --recent             # Recently viewed notes
-      nb stream --recent -l 20       # Last 20 viewed notes
-      nb stream --no-pager           # Print directly to console
-      nb stream --plain              # Plain text (no markdown rendering)
-      nb stream | head -100          # Pipe first 100 lines
-
-    """
-    import sys
-    from datetime import date as date_type
-
-    from nb.index.db import get_db
-    from nb.models import Note
-    from nb.tui.stream import display_note_stream
-    from nb.utils.dates import parse_date_range, parse_fuzzy_date
-
-    config = get_config()
-
-    # Check if output is piped (not a tty)
-    is_piped = not sys.stdout.isatty()
-
-    # Piped output is always plain text with no pager
-    use_plain = plain or is_piped
-    use_pager = not no_pager and not is_piped
-
-    # Check for mutually exclusive options
-    if recent and by_date:
-        console.print("[red]Cannot use both --recent and --by-date[/red]")
-        raise SystemExit(1)
-
-    def display(notes_list: list[Note]) -> None:
-        """Render notes to the console (rich or plain, paged or direct)."""
-        # Hint (to stderr, so pipes stay clean) when results are capped
-        if not is_piped and limit and len(notes_list) >= limit:
-            stderr_console.print(
-                f"[dim]Showing {len(notes_list)} notes (use -l to show more).[/dim]"
-            )
-        display_note_stream(
-            notes_list,
-            config.notes_root,
-            console,
-            plain=use_plain,
-            use_pager=use_pager,
-        )
-
-    # Helper function to convert path/mtime data to Note objects
-    def paths_to_notes(path_data: list[tuple]) -> list[Note]:
-        """Convert list of (path, ...) tuples to Note objects."""
-        notes_list = []
-        db = get_db()
-        for item in path_data:
-            path = item[0]
-            try:
-                rel_path = normalize_path(path.relative_to(config.notes_root))
-            except ValueError:
-                rel_path = normalize_path(path)
-            row = db.fetchone(
-                "SELECT title, date, notebook FROM notes WHERE path = ?",
-                (rel_path,),
-            )
-            if row:
-                note_date = None
-                if row["date"]:
-                    try:
-                        note_date = date_type.fromisoformat(row["date"])
-                    except ValueError:
-                        pass
-                notes_list.append(
-                    Note(
-                        id=make_note_id(Path(rel_path)),
-                        path=Path(rel_path),
-                        title=row["title"] or "",
-                        date=note_date,
-                        tags=[],
-                        links=[],
-                        attachments=[],
-                        notebook=row["notebook"] or "",
-                        content_hash="",
-                    )
-                )
-        return notes_list
-
-    # Handle --recent (recently viewed) mode
-    if recent:
-        from nb.core.notes import get_recently_viewed_notes
-
-        view_data = get_recently_viewed_notes(limit=limit * 2, notebook=notebook)
-        if not view_data:
-            console.print("[yellow]No view history found.[/yellow]")
-            return
-
-        # Deduplicate by path, keeping first (most recent) occurrence
-        seen_paths: set[Path] = set()
-        unique_views = []
-        for path, viewed_at in view_data:
-            resolved = path.resolve()
-            if resolved not in seen_paths:
-                seen_paths.add(resolved)
-                unique_views.append((path, viewed_at))
-                if len(unique_views) >= limit:
-                    break
-
-        notes = paths_to_notes(unique_views)
-        if reverse:
-            notes = list(reversed(notes))
-
-        if not notes:
-            console.print("[yellow]No notes found.[/yellow]")
-            return
-
-        display(notes)
-        return
-
-    # Handle --by-date mode or date filter options (when/since/until)
-    if by_date or when or since or until:
-        db = get_db()
-
-        # Build query
-        query = "SELECT path, title, date, notebook FROM notes WHERE 1=1"
-        params: list = []
-
-        # Filter by notebook
-        if notebook:
-            query += " AND notebook = ?"
-            params.append(notebook)
-
-        # Filter by date range
-        if when:
-            start, end = parse_date_range(when)
-            if start:
-                query += " AND date >= ?"
-                params.append(start.isoformat())
-            if end:
-                query += " AND date <= ?"
-                params.append(end.isoformat())
-        else:
-            if since:
-                since_date = parse_fuzzy_date(since)
-                if since_date:
-                    query += " AND date >= ?"
-                    params.append(since_date.isoformat())
-
-            if until:
-                until_date = parse_fuzzy_date(until)
-                if until_date:
-                    query += " AND date <= ?"
-                    params.append(until_date.isoformat())
-
-        # Order by date
-        if reverse:
-            query += " ORDER BY date ASC"
-        else:
-            query += " ORDER BY date DESC"
-
-        if limit:
-            query += f" LIMIT {limit}"
-
-        rows = db.fetchall(query, tuple(params))
-
-        if not rows:
-            console.print("[yellow]No notes found.[/yellow]")
-            return
-
-        # Convert to Note objects
-        notes = []
-        for row in rows:
-            note_date = None
-            if row["date"]:
-                try:
-                    note_date = date_type.fromisoformat(row["date"])
-                except ValueError:
-                    pass
-
-            notes.append(
-                Note(
-                    id=make_note_id(Path(row["path"])),
-                    path=Path(row["path"]),
-                    title=row["title"] or "",
-                    date=note_date,
-                    tags=[],
-                    links=[],
-                    attachments=[],
-                    notebook=row["notebook"] or "",
-                    content_hash="",
-                )
-            )
-
-        display(notes)
-        return
-
-    # Default: recently modified notes (most recent first)
-    from nb.core.notes import get_recently_modified_notes
-
-    mod_data = get_recently_modified_notes(limit=limit, notebook=notebook)
-    if not mod_data:
-        console.print("[yellow]No notes found.[/yellow]")
-        return
-
-    notes = paths_to_notes(mod_data)
-    if reverse:
-        notes = list(reversed(notes))
-
-    if not notes:
-        console.print("[yellow]No notes found.[/yellow]")
-        return
-
-    display(notes)

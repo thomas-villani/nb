@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import click
 
 from nb.cli.utils import console
@@ -58,14 +56,13 @@ def config_get(key: str) -> None:
     \b
     Common keys:
       editor, date_format, time_format, week_start_day
-      embeddings.provider, embeddings.model
-      search.vector_weight, search.score_threshold
+      search.recency_decay_days
       todo.default_sort, todo.inbox_file
       clip.auto_tag_domain, clip.timeout
 
     \b
     Notebook-specific keys (notebook.<name>.<setting>):
-      color, icon, date_based, todo_exclude, template
+      color, icon
 
     \b
     Run 'nb config list' for the full set of configurable settings.
@@ -90,21 +87,19 @@ def config_set(key: str, value: str) -> None:
     \b
     Common keys:
       editor, date_format, time_format, week_start_day
-      embeddings.provider, embeddings.model
-      search.vector_weight, search.score_threshold
+      search.recency_decay_days
       todo.default_sort, todo.inbox_file
       clip.auto_tag_domain, clip.timeout
 
     \b
     Notebook-specific keys (notebook.<name>.<setting>):
-      color, icon, date_based, todo_exclude, template
+      color, icon
 
     \b
     Examples:
       nb config set editor code
       nb config set notebook.work.color blue
       nb config set notebook.projects.icon wrench
-      nb config set notebook.daily.date_based weekly
 
     \b
     Run 'nb config list' for the full set of configurable settings.
@@ -153,9 +148,7 @@ def config_api_keys() -> None:
 
     \b
     Supported API keys:
-      ANTHROPIC_API_KEY   - For AI commands (llm.provider: anthropic)
-      OPENAI_API_KEY      - For AI commands (llm.provider: openai) or embeddings
-      SERPER_API_KEY      - For web search in research command
+      ANTHROPIC_API_KEY   - For AI summaries (meeting notes, nb summarize)
       DEEPGRAM_API_KEY    - For audio transcription
       RAINDROP_API_KEY    - For inbox/bookmark integration
     """
@@ -165,11 +158,10 @@ def config_api_keys() -> None:
 
     # Define all API keys we care about
     api_keys = [
-        ("ANTHROPIC_API_KEY", "LLM (Anthropic Claude)", "llm.provider: anthropic"),
-        ("OPENAI_API_KEY", "LLM (OpenAI) / Embeddings", "llm.provider: openai"),
-        ("SERPER_API_KEY", "Web Search", "nb ai research"),
+        ("ANTHROPIC_API_KEY", "LLM (Anthropic Claude)", "nb summarize, meeting notes"),
         ("DEEPGRAM_API_KEY", "Audio Transcription", "nb transcribe"),
         ("RAINDROP_API_KEY", "Inbox Integration", "nb inbox"),
+        ("NB_CAPTURE_TOKEN", "Phone capture (set by nb phone deploy)", "nb phone"),
     ]
 
     console.print("\n[bold]API Keys[/bold]\n")
@@ -246,129 +238,3 @@ def config_edit() -> None:
 
     console.print(f"[dim]Opening {config.config_path}...[/dim]")
     open_in_editor(config.config_path, editor=config.editor)
-
-
-@config_cmd.command("exclude")
-@click.argument("target")
-def config_exclude(target: str) -> None:
-    """Exclude a notebook or note from 'nb todo'.
-
-    TARGET can be:
-    - A notebook name (e.g., 'personal') - updates config.yaml
-    - A note path (e.g., 'projects/myproject.md') - updates frontmatter
-
-    \b
-    Examples:
-      nb config exclude personal              # Exclude 'personal' notebook
-      nb config exclude projects/myproject    # Exclude specific note
-    """
-    config = get_config()
-
-    # Check if target is a notebook name
-    nb_config = config.get_notebook(target)
-    if nb_config:
-        # Update notebook config
-        if nb_config.todo_exclude:
-            console.print(f"[dim]Notebook '{target}' is already excluded.[/dim]")
-            return
-
-        nb_config.todo_exclude = True
-        from nb.config import save_config
-
-        save_config(config)
-        console.print(f"[green]Excluded notebook:[/green] {target}")
-        return
-
-    # Treat as a note path - update frontmatter
-    note_path = Path(target)
-    if not note_path.suffix:
-        note_path = note_path.with_suffix(".md")
-
-    # Try to resolve the path
-    if not note_path.is_absolute():
-        full_path = config.notes_root / note_path
-    else:
-        full_path = note_path
-
-    if not full_path.exists():
-        console.print(f"[red]Not found:[/red] {target}")
-        console.print("[dim]Specify a notebook name or path to a note.[/dim]")
-        raise SystemExit(1)
-
-    # Update frontmatter
-    _set_note_todo_exclude(full_path, True)
-    console.print(f"[green]Excluded note:[/green] {note_path}")
-
-
-@config_cmd.command("include")
-@click.argument("target")
-def config_include(target: str) -> None:
-    """Include a notebook or note in 'nb todo'.
-
-    TARGET can be:
-    - A notebook name (e.g., 'personal') - updates config.yaml
-    - A note path (e.g., 'projects/myproject.md') - updates frontmatter
-
-    \b
-    Examples:
-      nb config include personal              # Include 'personal' notebook
-      nb config include projects/myproject    # Include specific note
-    """
-    config = get_config()
-
-    # Check if target is a notebook name
-    nb_config = config.get_notebook(target)
-    if nb_config:
-        # Update notebook config
-        if not nb_config.todo_exclude:
-            console.print(f"[dim]Notebook '{target}' is already included.[/dim]")
-            return
-
-        nb_config.todo_exclude = False
-        from nb.config import save_config
-
-        save_config(config)
-        console.print(f"[green]Included notebook:[/green] {target}")
-        return
-
-    # Treat as a note path - update frontmatter
-    note_path = Path(target)
-    if not note_path.suffix:
-        note_path = note_path.with_suffix(".md")
-
-    # Try to resolve the path
-    if not note_path.is_absolute():
-        full_path = config.notes_root / note_path
-    else:
-        full_path = note_path
-
-    if not full_path.exists():
-        console.print(f"[red]Not found:[/red] {target}")
-        console.print("[dim]Specify a notebook name or path to a note.[/dim]")
-        raise SystemExit(1)
-
-    # Update frontmatter
-    _set_note_todo_exclude(full_path, False)
-    console.print(f"[green]Included note:[/green] {note_path}")
-
-
-def _set_note_todo_exclude(path: Path, exclude: bool) -> None:
-    """Set or remove todo_exclude in a note's frontmatter.
-
-    Args:
-        path: Path to the note file
-        exclude: True to exclude, False to include
-    """
-    import frontmatter
-
-    with path.open(encoding="utf-8") as f:
-        post = frontmatter.load(f)
-
-    if exclude:
-        post.metadata["todo_exclude"] = True
-    else:
-        # Remove the key if it exists (False is the default)
-        post.metadata.pop("todo_exclude", None)
-
-    with path.open("w", encoding="utf-8") as f:
-        f.write(frontmatter.dumps(post))

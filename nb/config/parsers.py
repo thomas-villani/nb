@@ -9,8 +9,6 @@ from typing import Any
 from .models import (
     DEFAULT_NOTES_ROOT,
     ClipConfig,
-    EmbeddingsConfig,
-    GitConfig,
     InboxConfig,
     KanbanBoardConfig,
     KanbanColumnConfig,
@@ -22,8 +20,6 @@ from .models import (
     RaindropConfig,
     RecorderConfig,
     SearchConfig,
-    SectionConfig,
-    TeamConfig,
     TodoConfig,
     TodoViewConfig,
 )
@@ -64,65 +60,23 @@ def _parse_notebooks(data: list[Any]) -> list[NotebookConfig]:
     for item in data:
         if isinstance(item, str):
             # Old format: just a string name
-            # "daily" is date-based by default for backwards compatibility
-            result.append(NotebookConfig(name=item, date_based=(item == "daily")))
+            result.append(NotebookConfig(name=item))
         elif isinstance(item, dict):
-            # New format: dict with name and optional settings
+            # Dict with name and optional settings. Legacy keys are ignored:
+            # `date_based` (every notebook now has flat dailies, nb.core.daily) and
+            # `todo_exclude` / `sections` (nb todo is scoped by directory instead).
             ext_path = None
             if "path" in item:
                 ext_path = expand_path(item["path"])
-            # Parse sections
-            sections = []
-            for sec_item in item.get("sections", []):
-                if isinstance(sec_item, str):
-                    sections.append(SectionConfig(name=sec_item))
-                elif isinstance(sec_item, dict):
-                    sections.append(
-                        SectionConfig(
-                            name=sec_item["name"],
-                            todo_exclude=sec_item.get("todo_exclude", False),
-                        )
-                    )
             result.append(
                 NotebookConfig(
                     name=item["name"],
-                    date_based=item.get("date_based", False),
-                    todo_exclude=item.get("todo_exclude", False),
                     path=ext_path,
                     color=item.get("color"),
                     icon=item.get("icon"),
-                    template=item.get("template"),
-                    sections=sections,
-                    shared=item.get("shared", False),
-                    subdir=item.get("subdir"),
                 )
             )
     return result
-
-
-def _parse_embeddings(data: dict[str, Any] | None) -> EmbeddingsConfig:
-    """Parse embeddings configuration.
-
-    API key is loaded from OPENAI_API_KEY environment variable when using OpenAI provider.
-    """
-    if data is None:
-        data = {}
-
-    provider = data.get("provider", "ollama")
-
-    # Get API key from environment variable (only needed for OpenAI)
-    api_key = None
-    if provider == "openai":
-        api_key = os.environ.get("OPENAI_API_KEY")
-
-    return EmbeddingsConfig(
-        provider=provider,
-        model=data.get("model", "nomic-embed-text"),
-        base_url=data.get("base_url"),
-        api_key=api_key,
-        chunk_size=data.get("chunk_size", 500),
-        chunking_method=data.get("chunking_method", "paragraphs"),
-    )
 
 
 def _parse_todo_views(data: list[dict[str, Any]]) -> list[TodoViewConfig]:
@@ -167,18 +121,12 @@ def _parse_kanban_boards(data: list[dict[str, Any]]) -> list[KanbanBoardConfig]:
 
 
 def _parse_search(data: dict[str, Any] | None) -> SearchConfig:
-    """Parse search configuration.
-
-    Serper API key is loaded from SERPER_API_KEY environment variable.
-    """
+    """Parse search configuration."""
     if data is None:
         data = {}
 
     return SearchConfig(
-        vector_weight=data.get("vector_weight", 0.7),
-        score_threshold=data.get("score_threshold", 0.2),
         recency_decay_days=data.get("recency_decay_days", 30),
-        serper_api_key=os.environ.get("SERPER_API_KEY"),
     )
 
 
@@ -299,66 +247,31 @@ def _parse_inbox_config(data: dict[str, Any] | None) -> InboxConfig:
     )
 
 
-def _parse_git_config(data: dict[str, Any] | None) -> GitConfig:
-    """Parse git configuration."""
-    if data is None:
-        return GitConfig()
-    return GitConfig(
-        enabled=data.get("enabled", False),
-        auto_commit=data.get("auto_commit", True),
-        commit_message_template=data.get("commit_message_template", "Update {path}"),
-    )
-
-
 def _parse_llm_models_config(data: dict[str, Any] | None) -> LLMModelConfig:
     """Parse LLM models configuration."""
     if data is None:
         return LLMModelConfig()
     return LLMModelConfig(
-        smart=data.get("smart", "claude-sonnet-4-5"),
-        fast=data.get("fast", "claude-haiku-4-5"),
+        smart=data.get("smart", "claude-sonnet-5-5"),
+        fast=data.get("fast", "claude-haiku-5-5"),
     )
 
 
 def _parse_llm_config(data: dict[str, Any] | None) -> LLMConfig:
     """Parse LLM configuration.
 
-    API key is loaded from environment variable:
-    - ANTHROPIC_API_KEY for Anthropic provider
-    - OPENAI_API_KEY for OpenAI provider
+    API key is loaded from the ANTHROPIC_API_KEY environment variable.
     """
     if data is None:
         data = {}
 
-    provider = data.get("provider", "anthropic")
-
-    # Get API key from environment variable based on provider
-    if provider == "anthropic":
-        api_key = os.environ.get("ANTHROPIC_API_KEY")
-    elif provider == "openai":
-        api_key = os.environ.get("OPENAI_API_KEY")
-    else:
-        api_key = None
-
     return LLMConfig(
-        provider=provider,
         models=_parse_llm_models_config(data.get("models")),
-        api_key=api_key,
+        api_key=os.environ.get("ANTHROPIC_API_KEY"),
         base_url=data.get("base_url"),
-        max_tokens=data.get("max_tokens", 4096),
-        temperature=data.get("temperature", 0.7),
+        max_tokens=data.get("max_tokens", 16000),
+        temperature=data.get("temperature"),
         system_prompt=data.get("system_prompt"),
-    )
-
-
-def _parse_team_config(data: dict[str, Any] | None) -> TeamConfig:
-    """Parse team/identity configuration for shared notebooks."""
-    if data is None:
-        return TeamConfig()
-    return TeamConfig(
-        name=data.get("name"),
-        handle=data.get("handle"),
-        email=data.get("email"),
     )
 
 
@@ -368,7 +281,7 @@ def _parse_mcp_config(data: dict[str, Any] | None) -> McpConfig:
         return McpConfig()
     return McpConfig(
         memory_notebook=data.get("memory_notebook", "memory"),
-        profile=data.get("profile", "memory"),
+        profile=data.get("profile", "full"),
         readable_notebooks=list(data.get("readable_notebooks", [])),
         recall_recency_boost=data.get("recall_recency_boost", 0.3),
         recall_default_limit=data.get("recall_default_limit", 6),
