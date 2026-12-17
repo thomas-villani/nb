@@ -1,3 +1,3 @@
 """nb - A plaintext-first note-taking and todo management CLI."""
 
-__version__ = "1.0.0rc5"
+__version__ = "1.0.0rc6"
