@@ -1,4 +1,4 @@
-# v1.0.0 - unreleased (1.0.0rc5, 2026-12-17)
+# v1.0.0 - unreleased (1.0.0rc6, 2026-12-17)
 
 A redesign around one idea: everything is scoped to the project you're in. Notebooks are directories anywhere on disk, each with its own dailies and todos, and most of what went unused is gone. There is no automatic migration: see `nb help migrating` (`nb/docs/migrating.md`). The design is in `docs/design/simplification.md`.
 
@@ -28,7 +28,7 @@ A redesign around one idea: everything is scoped to the project you're in. Noteb
 - Transcripts and clips go to the notebook you're in; `nb transcribe` takes video and asks before transcribing a file again
 - A new recording screen: live levels, a no-signal warning, and notes saved as you type
 - Phone capture (`nb phone`) through a Cloudflare Worker
-- `nb sync`: the same notes on several devices through a private git repository. One command commits, merges and pushes notes and source files; data, media, `.env` files and dependency folders stay out (rc5)
+- `nb sync`: the same notes on several devices through a private git repository. One command commits, merges and pushes notes, source files and text data (JSON, CSV, HTML, ...) up to 10 MB each; media, office documents, databases, `.env` files and dependency folders stay out (rc5; text data rc6)
 - An MCP tool set of 16 tools scoped like the CLI, with a log of what agents wrote
 - `nb summarize` sends a whole notebook or tag as one request, trimming long notes to fit
 - The manual is markdown in `nb/docs/`, read in the terminal with `nb help`

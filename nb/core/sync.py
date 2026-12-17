@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 REMOTE = "origin"
 MIN_GIT = (2, 38)  # merge-tree --write-tree
-MAX_SIZE = 5_000_000  # for files included by type; `sync` patterns override it
+MAX_SIZE = 10_000_000  # for files included by type; `sync` patterns override it
 HARD_MAX_SIZE = 100_000_000  # GitHub refuses the push above this
 PUSH_ATTEMPTS = 3
 
@@ -35,14 +35,13 @@ SYNC_EXTENSIONS = frozenset(
     ".py .pyi .js .mjs .cjs .jsx .ts .tsx .css .scss .sql .sh .bash .ps1 .psm1 .bat .cmd "
     ".r .rmd .qmd .jl .lua .go .rs .c .h .cpp .hpp .cs .java .kt .swift .rb .php .pl "
     ".vue .svelte .vba .bas .graphql .proto .dot .mmd .puml "
+    # Text data and web pages
+    ".json .jsonl .csv .htm .html .xml .svg .bib "
     # Project configuration
     ".toml .yaml .yml .ini .cfg .lock".split()
 )
 SYNC_NAMES = frozenset(
     {
-        "package.json",
-        "package-lock.json",
-        "tsconfig.json",
         "makefile",
         "dockerfile",
         "justfile",

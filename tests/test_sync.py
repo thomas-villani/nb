@@ -78,10 +78,10 @@ def pair(a: Path, b: Path, remote: str) -> tuple[Path, Path]:
 
 class TestSelection:
     def test_types_and_dependency_folders(self, tmp_path: Path):
-        for path in ("a.md", "nb/build.py", "nb/app.ts", "nb/package.json"):
+        for path in ("a.md", "nb/build.py", "nb/app.ts", "nb/data.json", "nb/page.htm"):
             write(tmp_path, path, "x")
         for path in (
-            "nb/data.json",
+            "nb/run.log",
             "nb/deck.pptx",
             "nb/node_modules/m/index.js",
             "nb/.venv/lib/x.py",
@@ -96,9 +96,10 @@ class TestSelection:
             "a.md",
             "nb/build.py",
             "nb/app.ts",
-            "nb/package.json",
+            "nb/data.json",
+            "nb/page.htm",
         }
-        assert set(found.skipped) == {"nb/data.json", "nb/deck.pptx"}
+        assert set(found.skipped) == {"nb/run.log", "nb/deck.pptx"}
 
     def test_credentials_never_even_when_asked_for(self, tmp_path: Path):
         (tmp_path / "nb").mkdir()
@@ -123,16 +124,16 @@ class TestSelection:
         (tmp_path / "nb").mkdir()
         save_manifest(
             tmp_path / "nb",
-            Manifest(name="nb", sync=["My Library.bib", "big.txt", "!drafts/*.md"]),
+            Manifest(name="nb", sync=["My Figure.png", "big.txt", "!drafts/*.md"]),
         )
-        for path in ("nb/My Library.bib", "nb/big.txt", "nb/large.txt"):
+        for path in ("nb/My Figure.png", "nb/big.txt", "nb/large.txt"):
             write(tmp_path, path, "x" * 20)
         write(tmp_path, "nb/drafts/d.md", "x")
-        write(tmp_path, "nb/other.bib", "x")
+        write(tmp_path, "nb/other.png", "x")
         found = core.select_files(tmp_path)
-        assert set(found.files) >= {"nb/My Library.bib", "nb/big.txt"}
+        assert set(found.files) >= {"nb/My Figure.png", "nb/big.txt"}
         assert set(found.too_big) >= {"nb/large.txt"}
-        assert set(found.skipped) == {"nb/drafts/d.md", "nb/other.bib"}
+        assert set(found.skipped) == {"nb/drafts/d.md", "nb/other.png"}
 
     def test_ignore_files_apply(self, tmp_path: Path):
         write(tmp_path, ".gitignore", "*.txt\n")
@@ -333,11 +334,11 @@ class TestCli:
     def test_dry_run_changes_nothing(self, cli_runner, mock_cli_config):
         a = mock_cli_config.notes_root
         write(a, "work/note.md", "x\n")
-        write(a, "work/data.csv", "x\n")
+        write(a, "work/data.xlsx", "x\n")
         result = cli_runner.invoke(cli, ["sync", "--dry-run"])
         assert result.exit_code == 0, result.output
-        assert "work/note.md" in result.output and ".csv" in result.output
-        assert 'sync = ["My Library.bib"]' in result.output
+        assert "work/note.md" in result.output and ".xlsx" in result.output
+        assert 'sync = ["figures/*.png"]' in result.output
         assert not (a / ".git").exists()
 
     def test_init_asks_before_sending(self, remote: str, cli_runner, mock_cli_config):

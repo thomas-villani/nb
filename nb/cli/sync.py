@@ -39,7 +39,7 @@ def _list_paths(paths: list[str], mark: str = " ") -> None:
         console.print(f"    [dim]... and {len(paths) - MAX_LISTED} more[/dim]")
 
 
-def _by_type(files: dict[str, int], limit: int = 8) -> str:
+def _by_type(files: dict[str, int]) -> str:
     """`.md 30.9 MB (726), .txt ...`, largest first."""
     sizes: dict[str, int] = defaultdict(int)
     counts: dict[str, int] = defaultdict(int)
@@ -49,9 +49,7 @@ def _by_type(files: dict[str, int], limit: int = 8) -> str:
         sizes[kind] += size
         counts[kind] += 1
     kinds = sorted(sizes, key=lambda k: -sizes[k])
-    parts = [f"{k} {_size(sizes[k])} ({counts[k]})" for k in kinds[:limit]]
-    if len(kinds) > limit:
-        parts.append(f"{len(kinds) - limit} more types")
+    parts = [f"{k} {_size(sizes[k])} ({counts[k]})" for k in kinds]
     return escape(", ".join(parts))
 
 
@@ -73,7 +71,7 @@ def _print_preview(plan) -> None:
     if sel.skipped:
         size = _size(sum(sel.skipped.values()))
         console.print(
-            f"\n[bold]Left out (not notes or source):[/bold] "
+            f"\n[bold]Left out (other types):[/bold] "
             f"{_count(len(sel.skipped))}, {size}"
         )
         console.print(f"  [dim]{_by_type(sel.skipped)}[/dim]", highlight=False)
@@ -89,7 +87,7 @@ def _print_preview(plan) -> None:
     if sel.skipped or sel.too_big:
         console.print(
             "\n[dim]To include a file anyway, list it in its notebook's .nb.toml:\n  "
-            'sync = \\["My Library.bib"][/dim]'
+            'sync = \\["figures/*.png"][/dim]'
         )
     if plan.secrets:
         console.print("\n[red]These seem to contain API keys or passwords:[/red]")
@@ -191,8 +189,8 @@ def sync_group(ctx: click.Context, dry_run: bool, allow_secrets: bool) -> None:
     Commits what changed under the notes root, merges what the other devices sent, and
     pushes. Set each device up once with `nb sync init URL`; use a private repository.
 
-    Notes, text and source files are synced. Data, media, built files, dependency folders,
-    .env files and recordings are not (--dry-run lists them). Include others with a `sync`
+    Notes, source and text data (JSON, CSV, HTML, ...) up to 10 MB are synced. Media, office
+    documents, databases, dependency folders, .env files and recordings are not (--dry-run lists them). Include others with a `sync`
     list in a notebook's .nb.toml.
 
     \b

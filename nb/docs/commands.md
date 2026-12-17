@@ -1463,9 +1463,9 @@ Usage: nb sync [OPTIONS] COMMAND [ARGS]...
   Commits what changed under the notes root, merges what the other devices sent, and
   pushes. Set each device up once with `nb sync init URL`; use a private repository.
 
-  Notes, text and source files are synced. Data, media, built files, dependency folders,
-  .env files and recordings are not (--dry-run lists them). Include others with a `sync`
-  list in a notebook's .nb.toml.
+  Notes, source and text data (JSON, CSV, HTML, ...) up to 10 MB are synced. Media,
+  office documents, databases, dependency folders, .env files and recordings are not
+  (--dry-run lists them). Include others with a `sync` list in a notebook's .nb.toml.
 
   Examples:
     nb sync init https://github.com/you/notes.git

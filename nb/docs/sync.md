@@ -27,19 +27,20 @@ on the device and the next `nb sync` sends them.
 
 ## What is synced
 
-- **Yes**: markdown, text and source files (`.py`, `.js`, `.ts`, `.sql`, `.toml`, ...) up to 5 MB,
-  and each notebook's `.nb.toml`.
-- **No**: data, media, documents and built files; dependency and build folders (`node_modules`,
+- **Yes**: markdown, text, source files (`.py`, `.js`, `.ts`, `.sql`, `.toml`, ...) and text data
+  (`.json`, `.jsonl`, `.csv`, `.htm`, `.html`, `.xml`, `.svg`, `.bib`) up to 10 MB each, and each
+  notebook's `.nb.toml`.
+- **No**: media, office documents, PDFs, databases, logs; dependency and build folders (`node_modules`,
   `.venv`, ...); git repositories inside home base; whatever `.gitignore`, `.nbignore` or `ignore`
   excludes; notebooks and added files that live outside home base.
 - **Never**: `.env` and key files, and `.nb/` (config, API keys, index, recordings).
 
-To include more, or leave something out, add a `sync` list to the notebook's `.nb.toml`. It uses
-gitignore syntax, and `!` excludes:
+To include more (other types, or a file over the size limit), or leave something out, add a
+`sync` list to the notebook's `.nb.toml`. It uses gitignore syntax, and `!` excludes:
 
 ```toml
 name = "personal"
-sync = ["My Library.bib", "templates/*.html", "!scratch/*.txt"]
+sync = ["My Library.bib", "figures/*.png", "!scratch/*.json"]
 ```
 
 A file that was synced once stays synced until you delete it; deleting it deletes it everywhere.

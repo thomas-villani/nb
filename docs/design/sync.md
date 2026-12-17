@@ -14,11 +14,12 @@ user's own. No GitPython.
 
 ## What is synced
 
-Home base also holds data dumps, recordings and built files (11 GB, of which about 40 MB is notes
-and source), so files are opted in, never `git add -A`:
+Home base also holds data dumps, recordings and built files (11 GB, of which a few hundred MB
+is text), so files are opted in, never `git add -A`:
 
-- **By type**: markdown, plain text and common source and config extensions, lockfiles, and a few
-  files by name (`package.json`, `Makefile`), up to 5 MB each.
+- **By type**: markdown, plain text, common source and config extensions, text data (JSON, CSV, HTML,
+  XML, SVG, BibTeX; it compresses about 8:1), lockfiles, and a few files by name (`Makefile`), up to
+  10 MB each.
 - **Exceptions**: `sync = ["My Library.bib", "!drafts/*.txt"]` in a notebook's `.nb.toml`,
   gitignore syntax, last match wins. A match adds a file whatever its type or size; `!` leaves it out.
 - **Never**: hidden folders (`.nb` with its keys, index and recordings), dependency and build
