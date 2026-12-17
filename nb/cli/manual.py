@@ -27,6 +27,7 @@ PAGES: tuple[str, ...] = (
     "search",
     "meetings",
     "capture",
+    "sync",
     "agents",
     "ai",
     "configuration",

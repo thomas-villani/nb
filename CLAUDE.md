@@ -343,6 +343,19 @@ sent from a PWA form on the phone; `nb` pulls it and decides what each item beco
   `.nb/phone/`; the token goes up via `--secrets-file` and is saved to the env file.
 - Tests never reach a real Worker: `conftest.py` clears `NB_CAPTURE_*` for every test.
 
+## Sync (`nb sync`, `nb/core/sync.py`)
+
+`notes_root` as a git repository shared by several devices; design in `docs/design/sync.md`.
+
+- Files are opted in by `select_files` (type, size, the manifest's `sync` patterns), never
+  `git add -A`: home base also holds gigabytes of data. A tracked file stays tracked whatever the
+  rules say, since untracking it would delete it on the other devices.
+- `.git/info/exclude` is `*`, and git overwrites excluded files in a merge without asking, so keep
+  `_check_collisions` before every merge.
+- Conflicts are found with `git merge-tree` before the working tree is touched. Only `todo.md` and
+  dailies merge with `union`.
+- Tests (`tests/test_sync.py`) use two roots and a local bare repository, never a network remote.
+
 ## Audio Recording (`nb record`)
 
 **Where transcripts go** (`nb/cli/record.py`): `resolve_transcript_target(-n)` gives a

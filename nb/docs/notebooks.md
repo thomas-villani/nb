@@ -44,6 +44,7 @@ can be committed with a repository:
 ```toml
 name = "python-projects"
 ignore = ["scratch/**"]
+sync = ["My Library.bib"]      # extra files for `nb sync`
 
 [[members]]
 path = "~/repos/vizier/TODO.md"

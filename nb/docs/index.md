@@ -20,6 +20,7 @@ moves between panels, `?` lists the keys). `nb help todos` opens a single page, 
 - [Search](search.md): ranked full-text search and grep
 - [Meetings](meetings.md): recording, transcripts, meeting notes
 - [Capture](capture.md): from your phone, the Windows tray, the web, Raindrop
+- [Sync](sync.md): the same notes on several devices, through git
 - [Agents (MCP)](agents.md): Claude Code and other agents working with your notes
 - [AI](ai.md): summaries
 - [Configuration](configuration.md): the config file, API keys, where things live

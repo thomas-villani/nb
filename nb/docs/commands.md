@@ -59,6 +59,8 @@ Commands:
 - [`nb remove`](#nb-remove)
 - [`nb search`](#nb-search)
 - [`nb summarize`](#nb-summarize)
+- [`nb sync`](#nb-sync)
+- [`nb sync init`](#nb-sync-init)
 - [`nb tags`](#nb-tags)
 - [`nb today`](#nb-today)
 - [`nb todo`](#nb-todo)
@@ -120,6 +122,7 @@ Commands:
   remove        Remove a member added with `nb add` (by name or path).
   search        Full-text search over notes, ranked by relevance (BM25).
   summarize     Summarize notes with AI.
+  sync          Sync your notes with your other devices, through a git repository.
   tags          List all tags with usage counts.
   today         Open today's daily note.
   todo          Manage todos.
@@ -419,7 +422,7 @@ Usage: nb help [OPTIONS] [TOPIC]
   Read the manual in the terminal (TOPIC: one page, e.g. todos).
 
   Pages: getting-started, notebooks, dailies, todos, notes, search, meetings,
-  capture, agents, ai, configuration, migrating, commands.
+  capture, sync, agents, ai, configuration, migrating, commands.
 
   Examples:
     nb help                # the whole manual, with an outline to jump around
@@ -1448,6 +1451,50 @@ Options:
   --smart / --fast        Smart model (better) or fast model (cheaper). Default: smart.
   -C, --copy              Copy summary to clipboard.
   --help                  Show this message and exit.
+```
+
+## nb sync
+
+```text
+Usage: nb sync [OPTIONS] COMMAND [ARGS]...
+
+  Sync your notes with your other devices, through a git repository.
+
+  Commits what changed under the notes root, merges what the other devices sent, and
+  pushes. Set each device up once with `nb sync init URL`; use a private repository.
+
+  Notes, text and source files are synced. Data, media, built files, dependency folders,
+  .env files and recordings are not (--dry-run lists them). Include others with a `sync`
+  list in a notebook's .nb.toml.
+
+  Examples:
+    nb sync init https://github.com/you/notes.git
+    nb sync --dry-run
+    nb sync
+
+Options:
+  --dry-run        Show what would be synced and what is left out
+  --allow-secrets  Sync even if a file seems to contain an API key (after checking it)
+  --help           Show this message and exit.
+
+Commands:
+  init  Set this device up to sync with the git repository at URL.
+```
+
+## nb sync init
+
+```text
+Usage: nb sync init [OPTIONS] URL
+
+  Set this device up to sync with the git repository at URL.
+
+  Run it on every device with the same URL. The first one fills the empty repository;
+  the others receive its notes and add their own. It shows what would be sent and asks
+  before anything leaves this device.
+
+Options:
+  -y, --yes  Run the first sync without asking
+  --help     Show this message and exit.
 ```
 
 ## nb tags

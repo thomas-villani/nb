@@ -50,6 +50,7 @@ LAZY_COMMANDS: dict[str, tuple[str, str]] = {
     ),
     "quickcapture": ("nb.quickcapture.cli", "register_quickcapture_commands"),
     "record": ("nb.cli.record", "register_record_commands"),
+    "sync": ("nb.cli.sync", "register_sync_commands"),
     "tags": ("nb.cli.tags", "register_tags_commands"),
     "todo": ("nb.cli.todos", "register_todo_commands"),
     "transcribe": ("nb.cli.transcribe", "register_transcribe_commands"),
@@ -225,7 +226,7 @@ def help_cmd(topic: str | None) -> None:
 
     
     Pages: getting-started, notebooks, dailies, todos, notes, search, meetings,
-    capture, agents, ai, configuration, migrating, commands.
+    capture, sync, agents, ai, configuration, migrating, commands.
 
     
     Examples:

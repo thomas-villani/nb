@@ -28,6 +28,7 @@ A redesign around one idea: everything is scoped to the project you're in. Noteb
 - Transcripts and clips go to the notebook you're in; `nb transcribe` takes video and asks before transcribing a file again
 - A new recording screen: live levels, a no-signal warning, and notes saved as you type
 - Phone capture (`nb phone`) through a Cloudflare Worker
+- `nb sync`: the same notes on several devices through a private git repository. One command commits, merges and pushes notes and source files; data, media, `.env` files and dependency folders stay out
 - An MCP tool set of 16 tools scoped like the CLI, with a log of what agents wrote
 - `nb summarize` sends a whole notebook or tag as one request, trimming long notes to fit
 - The manual is markdown in `nb/docs/`, read in the terminal with `nb help`

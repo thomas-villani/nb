@@ -55,6 +55,8 @@ class Manifest:
     name: str
     ignore: list[str] = field(default_factory=list)
     members: list[Member] = field(default_factory=list)
+    # `nb sync`: files to include beyond notes and source (gitignore syntax, ! excludes)
+    sync: list[str] = field(default_factory=list)
 
     def find_member(self, ref: str, root: Path) -> Member | None:
         """Find a member by name, stored path or resolved path."""
@@ -120,10 +122,12 @@ def load_manifest(root: Path) -> Manifest | None:
                 alias=item.get("alias") or None,
             )
         )
+    sync = data.get("sync", [])
     manifest = Manifest(
         name=str(data.get("name") or root.name),
         ignore=[str(g) for g in data.get("ignore", [])],
         members=members,
+        sync=[str(g) for g in sync] if isinstance(sync, list) else [],
     )
     _cache[path] = (mtime, manifest)
     return manifest
@@ -140,6 +144,9 @@ def dumps_manifest(manifest: Manifest) -> str:
     if manifest.ignore:
         globs = ", ".join(_toml_str(g) for g in manifest.ignore)
         lines.append(f"ignore = [{globs}]")
+    if manifest.sync:
+        globs = ", ".join(_toml_str(g) for g in manifest.sync)
+        lines.append(f"sync = [{globs}]")
     for m in manifest.members:
         lines += ["", "[[members]]", f"path = {_toml_str(m.path)}"]
         if m.alias:

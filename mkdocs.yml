@@ -27,6 +27,7 @@ nav:
   - Search: search.md
   - Meetings: meetings.md
   - Capture: capture.md
+  - Sync: sync.md
   - Agents (MCP): agents.md
   - AI: ai.md
   - Configuration: configuration.md
